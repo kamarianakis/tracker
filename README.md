@@ -1,14 +1,14 @@
-# Anime Tracker
+# Tracker
 
-A web app for your Simkl anime library. It installs on iPhone and Mac, works offline, and needs no server or Docker.
+A web app for your anime, TV series and movies on Simkl. It installs on iPhone and Mac, works offline, and needs no server or Docker.
 
-- **Library**: seasons that Simkl lists separately are grouped into one show, with a bar per season showing how much you've seen. Filter by status (watching, plan to watch, on hold, completed, dropped) and by series or movie.
+- **Anime, TV series, Movies**: a tab for each. Anime seasons that Simkl lists separately are grouped into one show, with a bar per season showing how much you've seen. Filter by status (watching, plan to watch, on hold, completed, dropped) in each tab. Anime films are under Anime, as on Simkl.
 - **Episodes**: picture, title, date and summary for each one. Tap the circle to mark it watched; the change goes to Simkl.
 - **Movies**: mark one watched today straight from the library, or open it to pick the day you saw it or correct the date.
 - **Ratings**: give each season or movie 1 to 10 stars. Tap the same star again to remove the rating.
 - **Specials**: left out of whole-show marking and progress by default. Change it in Settings.
-- **Esc** goes back to the library from any page.
-- **Discover**: picks based on your ratings, what's trending on Simkl, and a ready-made prompt for Claude.
+- **Esc** goes back to the list you were in from any page.
+- **Discover**: choose anime, TV series or movies, then get picks based on your ratings, what's trending on Simkl, and a ready-made prompt for Claude.
 
 ## 1. Get a Simkl client ID (once)
 

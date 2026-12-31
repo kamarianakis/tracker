@@ -169,20 +169,25 @@ async function cached(key, ttl, load) {
 
 const catalog = (path) => mock ? mock(path, {}) : request(url(API, path));
 
-export const details = (id) => cached(`detail:${id}`, (d) => d?.status === 'ended' ? 7 * DAY : DAY / 2,
+const PATHS = { anime: '/anime', tv: '/tv', movie: '/movies' };
+const settled = (d) => d?.status === 'ended' || (d?.type === 'movie' && Date.parse(d.released) < Date.now());
+
+export const details = (kind, id) => cached(`detail:${kind}:${id}`, (d) => settled(d) ? 7 * DAY : DAY / 2,
   async () => {
-    const d = await catalog(`/anime/${id}`);
+    const d = await catalog(`${PATHS[kind]}/${id}`);
     if (!d?.ids) throw new ApiError('Simkl has no details for this title.', 404);
     return d;
   });
 
-export const episodes = (id) => cached(`episodes:${id}`,
+export const episodes = (kind, id) => cached(`episodes:${kind}:${id}`,
   (list) => list?.length && list.every((e) => e.aired) ? 3 * DAY : DAY / 4,
   async () => {
-    const list = await catalog(`/anime/episodes/${id}`);
-    return Array.isArray(list) ? list : [];
+    const list = await catalog(`${PATHS[kind]}/episodes/${id}`);
+    if (!Array.isArray(list)) return [];
+    // Anime is numbered straight through; a season here would only confuse the episode keys.
+    return kind === 'anime' ? list.map((e) => (e.type === 'special' || e.season === 0 ? e : { ...e, season: undefined })) : list;
   });
 
-export const trending = () => cached('trending', () => DAY / 2, () => mock
-  ? mock('/trending', {})
-  : request(url('https://data.simkl.in', '/discover/trending/anime/month_100.json')));
+export const trending = (kind) => cached(`trending:${kind}`, () => DAY / 2, () => mock
+  ? mock(`/trending/${kind}`, {})
+  : request(url('https://data.simkl.in', `/discover/trending${PATHS[kind]}/month_100.json`)));

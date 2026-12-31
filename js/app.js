@@ -1,12 +1,13 @@
 import { signedIn, setMock } from './api.js';
+import { KINDS } from './model.js';
 import * as db from './db.js';
 import { h, icon } from './dom.js';
-import { load, onChange, state, sync } from './store.js';
+import { load, onChange, prefs, setPref, state, sync } from './store.js';
 import { clearFilters, discoverView, libraryView, settingsView, titleView, welcomeView } from './views.js';
 
 const view = document.getElementById('view');
 const tabs = document.getElementById('tabs');
-const TABS = [['', 'Library', 'library'], ['discover', 'Discover', 'discover'], ['settings', 'Settings', 'settings']];
+const TABS = [...Object.entries(KINDS).map(([kind, { name }]) => [kind, name, kind]), ['discover', 'Discover', 'discover'], ['settings', 'Settings', 'settings']];
 const scrolls = new Map();
 let current = null;
 
@@ -16,6 +17,9 @@ function render() {
   if (!state.ready) return;
   const path = route();
   const [page, arg] = path.split('/');
+  if (page === 'title') { location.replace(`#/anime/${arg}`); return; } // links from the anime-only version
+  if (!KINDS[page] && !['discover', 'settings'].includes(page)) { location.replace(`#/${KINDS[prefs.tab] ? prefs.tab : 'anime'}`); return; }
+  if (KINDS[page] && prefs.tab !== page) setPref('tab', page);
   // Someone whose session ended keeps their saved library; the banner offers sign-in.
   const welcome = !signedIn() && !state.items.size;
   const key = welcome ? 'welcome' : path;
@@ -25,20 +29,20 @@ function render() {
 
   if (moved || view.dataset.live !== 'self') {
     delete view.dataset.live;
-    const make = welcome ? welcomeView : page === 'title' ? () => titleView(Number(arg)) : page === 'discover' ? discoverView
-      : page === 'settings' ? settingsView : libraryView;
+    const make = welcome ? welcomeView : arg ? () => titleView(page, Number(arg)) : page === 'discover' ? discoverView
+      : page === 'settings' ? settingsView : () => libraryView(page);
     current = key;
     const focused = !moved && view.contains(document.activeElement) ? document.activeElement : null;
     const find = focused && (focused.type === 'search' ? 'input[type=search]' : focused.getAttribute('aria-label') && `[aria-label="${CSS.escape(focused.getAttribute('aria-label'))}"]`);
     view.replaceChildren(...[make()].flat());
     if (find) view.querySelector(find)?.focus({ preventScroll: true });
     // Forward navigation starts at the top; library remembers its place.
-    scrollTo(0, page === 'title' && moved ? 0 : keep);
+    scrollTo(0, arg && moved ? 0 : keep);
     if (moved) view.focus({ preventScroll: true });
   }
   tabs.hidden = welcome;
   tabs.replaceChildren(...TABS.map(([to, label, i]) => h('a', {
-    href: `#/${to}`, 'aria-current': (page === to || (page === 'title' && to === '')) && 'page',
+    href: `#/${to}`, 'aria-current': page === to && 'page',
   }, icon(i), h('span', {}, label))));
 }
 
@@ -54,8 +58,8 @@ addEventListener('hashchange', render);
 addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
   if (document.activeElement?.matches('input, textarea, select')) { document.activeElement.blur(); return; }
-  if (route()) location.hash = '#/';
-  else if (clearFilters()) render();
+  if (route() !== prefs.tab) location.hash = `#/${prefs.tab}`;
+  else if (clearFilters(prefs.tab)) render();
 });
 
 const STALE = 15 * 60e3;

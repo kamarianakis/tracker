@@ -3,17 +3,29 @@ import * as api from './api.js';
 import * as db from './db.js';
 import { art, date, dayToIso, dayValue, h, icon, plural, toast } from './dom.js';
 import {
-  AIRING, STATUSES, airedCount, airing, claudePrompt, epKey, formatName, freshTrending, fromCatalog,
-  groupItems, isMovie, nextEpisode, pickSeeds, rankRecommendations, seasonLabels, splitSeasons, unwatchedKeys, watchedCount,
+  AIRING, KINDS, STATUSES, airedCount, airing, claudePrompt, epKey, formatName, freshTrending, fromCatalog,
+  groupItems, isMovie, itemKey, nextEpisode, nextInList, pickSeeds, rankRecommendations, seasonLabels, splitSeasons, unwatchedKeys, watchedCount,
 } from './model.js';
 import { allItems, change, prefs, reset, setPref, state, sync, updateTotals } from './store.js';
 
-const simklUrl = (x) => `https://simkl.com/anime/${x.ids?.simkl || x.ids?.simkl_id || x.id}/${x.ids?.slug || x.slug || ''}`;
+const simklUrl = (kind, x) => `https://simkl.com/${{ anime: 'anime', tv: 'tv', movie: 'movies' }[kind]}/${x.ids?.simkl || x.ids?.simkl_id || x.id}/${x.ids?.slug || x.slug || ''}`;
 const external = (href, props, ...kids) => h('a', { href, target: '_blank', rel: 'noopener noreferrer', ...props }, ...kids);
 const chip = (kind, text) => h('span', { class: `chip ${kind}` }, text);
 const pct = (a, b) => `${b ? Math.min(100, (a / b) * 100) : 0}%`;
 
-const groups = () => groupItems(allItems(), prefs);
+const groups = (kind) => groupItems(allItems(kind), prefs);
+const link = (kind, id) => `#/${kind}/${id}`;
+
+/** Marks or unmarks episodes, working out what comes next for TV, where seasons restart at 1. */
+function mark(item, kind, eps, list, extra = {}) {
+  const op = { kind, key: item.key, eps, ...extra };
+  if (item.kind === 'tv' && list) {
+    const watched = { ...(state.items.get(item.key) || item).watched };
+    for (const k of eps) if (kind === 'unwatch') delete watched[k]; else watched[k] = true;
+    op.next = nextInList(list, watched);
+  }
+  change(op);
+}
 
 function banner() {
   if (db.demo) {
@@ -39,8 +51,8 @@ export function welcomeView() {
   document.getElementById('view').dataset.live = 'self';
   return h('section', { class: 'welcome' },
     h('div', { class: 'mark', 'aria-hidden': 'true' }, Array.from({ length: 12 }, (_, i) => h('i', { class: i < 7 ? 'on' : '' }))),
-    h('h1', {}, 'Every season, every episode, one place.'),
-    h('p', { class: 'lede' }, 'Connect your Simkl account to see what you’ve watched and what’s next.'),
+    h('h1', {}, 'Everything you watch, one place.'),
+    h('p', { class: 'lede' }, 'Connect your Simkl account to see your anime, series and movies, and what’s next.'),
     signIn(),
     h('button', { class: 'link', onclick: () => { sessionStorage.setItem('demo', '1'); location.reload(); } }, 'Look around with sample data'));
 }
@@ -84,7 +96,7 @@ function signIn() {
       h('button', { class: 'link', onclick: () => { stop.abort(); api.cancelDevice(); idle(); } }, 'Cancel'));
     api.pollDevice(device, stop.signal).then((ok) => {
       if (stop.signal.aborted) return;
-      if (ok) { location.hash = '#/'; sync(); } else idle(new Error('That code expired. Get a new one to try again.'));
+      if (ok) { location.hash = `#/${prefs.tab}`; sync(); } else idle(new Error('That code expired. Get a new one to try again.'));
     }, (e) => idle(e));
   }
 
@@ -102,8 +114,10 @@ function signIn() {
 
 /* ---------- Library ---------- */
 
-const filters = { status: 'all', format: 'all', text: '', sort: 'recent' };
-export function clearFilters() {
+const blank = () => ({ status: 'all', format: 'all', text: '', sort: 'recent' });
+const filtersFor = { anime: blank(), tv: blank(), movie: blank() };
+export function clearFilters(kind) {
+  const filters = filtersFor[kind];
   const active = filters.status !== 'all' || filters.format !== 'all' || filters.text;
   Object.assign(filters, { status: 'all', format: 'all', text: '' });
   return !!active;
@@ -121,12 +135,14 @@ function syncButton() {
   return h('button', { class: `sync ${state.syncing ? 'busy' : ''}`, disabled: state.syncing || !api.signedIn(), onclick: () => sync() }, icon('sync'), h('span', {}, label));
 }
 
-export function libraryView() {
-  const all = groups();
-  const header = h('header', { class: 'top' }, h('h1', {}, 'Library'), syncButton());
+export function libraryView(kind) {
+  const all = groups(kind);
+  const filters = filtersFor[kind];
+  const films = kind === 'movie';
+  const header = h('header', { class: 'top' }, h('h1', {}, KINDS[kind].name), syncButton());
   if (!all.length) {
     return [header, banner(), h('p', { class: 'empty' }, state.syncing ? 'Loading your Simkl library. A big one can take a minute.'
-      : 'No anime in your Simkl library yet. Find something under Discover.')].filter(Boolean);
+      : `No ${KINDS[kind].many} in your Simkl library yet. Find something under Discover.`)].filter(Boolean);
   }
   const grid = h('div', { class: 'grid' });
   const statusBar = h('div', { class: 'pills', role: 'group', 'aria-label': 'My status' });
@@ -135,7 +151,7 @@ export function libraryView() {
     && (!filters.text || [g.title, ...g.items.map((i) => i.title)].some((t) => t.toLowerCase().includes(filters.text.toLowerCase())));
 
   function draw() {
-    statusBar.replaceChildren(...Object.entries({ all: 'All', ...STATUSES }).map(([key, label]) => h('button', {
+    statusBar.replaceChildren(...Object.entries({ all: 'All', ...STATUSES }).filter(([k]) => !films || !['watching', 'hold'].includes(k)).map(([key, label]) => h('button', {
       'aria-pressed': String(filters.status === key), onclick: () => { filters.status = key; draw(); },
     }, label, h('small', {}, all.filter((g) => matches(g, key)).length))));
     const shown = all.filter((g) => matches(g, filters.status)).sort(SORTS[filters.sort][1]);
@@ -149,10 +165,10 @@ export function libraryView() {
 
   return [header, banner(), upNext(all),
     h('div', { class: 'tools' },
-      h('label', { class: 'search' }, icon('search'), h('span', { class: 'sr' }, 'Search your library'),
-        h('input', { type: 'search', placeholder: 'Search your library', value: filters.text, oninput: (e) => { filters.text = e.target.value; draw(); } })),
-      select('Format', 'format', [['all', 'All formats'], ['series', 'Series'], ['movie', 'Movies']]),
-      select('Sort by', 'sort', Object.entries(SORTS).map(([k, v]) => [k, v[0]]))),
+      h('label', { class: 'search' }, icon('search'), h('span', { class: 'sr' }, `Search your ${KINDS[kind].many}`),
+        h('input', { type: 'search', placeholder: `Search your ${KINDS[kind].many}`, value: filters.text, oninput: (e) => { filters.text = e.target.value; draw(); } })),
+      kind === 'anime' && select('Format', 'format', [['all', 'All formats'], ['series', 'Series'], ['movie', 'Movies']]),
+      select('Sort by', 'sort', Object.entries(SORTS).filter(([k]) => !films || k !== 'progress').map(([k, v]) => [k, v[0]]))),
     statusBar, grid].filter(Boolean);
 }
 
@@ -161,15 +177,17 @@ function upNext(all) {
     .filter((x) => x.next).sort((a, b) => (b.i.lastWatchedAt || '').localeCompare(a.i.lastWatchedAt || '')).slice(0, 12);
   if (!list.length) return null;
   return h('section', { class: 'upnext' }, h('h2', {}, 'Watch next'), h('div', { class: 'row' }, list.map(({ g, i, next }) => {
-    const label = seasonLabels(g.items).get(i.id);
+    const label = i.kind === 'tv' ? `Season ${next.season}` : g.items.length > 1 ? seasonLabels(g.items).get(i.id) : '';
     return h('article', { class: 'next' },
-      h('a', { href: `#/title/${i.id}` }, art(i.poster || g.poster, { size: '_c', fallback: g.title }),
+      h('a', { href: link(i.kind, i.id) }, art(i.poster || g.poster, { size: '_c', fallback: g.title }),
         h('div', {}, h('h3', {}, g.title),
-          h('p', { class: 'clamp1' }, `Episode ${next.episode}${g.items.length > 1 ? ` · ${label}` : ''}`),
+          h('p', { class: 'clamp1' }, `Episode ${next.episode}${label ? ` · ${label}` : ''}`),
           next.title && h('p', { class: 'muted clamp1' }, next.title))),
-      api.canWrite() && h('button', { class: 'tick', 'aria-label': `Mark ${g.title} episode ${next.episode} watched`, onclick: () => {
-        change({ kind: 'watch', id: i.id, eps: [String(next.episode)] });
-        toast(`Episode ${next.episode} marked watched.`, { label: 'Undo', run: () => change({ kind: 'unwatch', id: i.id, eps: [String(next.episode)] }) });
+      api.canWrite() && h('button', { class: 'tick', 'aria-label': `Mark ${g.title} episode ${next.episode} watched`, onclick: async () => {
+        const list = i.kind === 'tv' ? await api.episodes(i.kind, i.id).catch(() => null) : null;
+        if (next.key in (state.items.get(i.key)?.watched || {})) return; // tapped twice
+        mark(i, 'watch', [next.key], list);
+        toast(`Episode ${next.episode} marked watched.`, { label: 'Undo', run: () => mark(i, 'unwatch', [next.key], list) });
       } }, icon('check')));
   })));
 }
@@ -185,15 +203,16 @@ function seasonBar(items, labels) {
 function card(g) {
   const series = g.counted.filter((i) => ['tv', 'ona'].includes(i.type));
   const seen = series.filter((i) => i.status === 'completed' || (i.total && watchedCount(i) >= airedCount(i) && airedCount(i) > 0)).length;
-  const facts = g.movie ? 'Movie' : series.length > 1 ? `${seen} of ${series.length} seasons` : `${g.watched} of ${g.total || '?'} episodes`;
-  const link = h('a', { class: 'card', href: `#/title/${entryPoint(g).id}` },
+  const facts = g.movie ? (g.kind === 'movie' ? String(g.lead.year || '') : 'Movie') : series.length > 1 ? `${seen} of ${series.length} seasons` : `${g.watched} of ${g.total || '?'} episodes`;
+  const main = h('a', { class: 'card', href: link(g.kind, entryPoint(g).id) },
     art(g.poster, { fallback: g.title }),
     h('h3', { class: 'clamp2' }, g.title),
-    h('p', { class: 'muted' }, facts, g.rating ? ` · ★ ${g.rating}` : ''),
+    h('p', { class: 'muted' }, facts, g.rating ? `${facts ? ' · ' : ''}★ ${g.rating}` : ''),
     g.movie ? null : seasonBar(g.counted, seasonLabels(g.items)),
     h('div', { class: 'chips' }, chip(g.status, STATUSES[g.status]), g.airing !== 'finished' && chip('air', AIRING[g.airing])));
-  if (!g.movie || g.status === 'completed' || g.airing === 'upcoming' || !api.canWrite()) return link;
-  return h('div', { class: 'cardbox' }, link, h('button', {
+  const early = g.airing === 'upcoming' || g.lead.year > new Date().getFullYear();
+  if (!g.movie || g.status === 'completed' || early || !api.canWrite()) return main;
+  return h('div', { class: 'cardbox' }, main, h('button', {
     class: 'tick', title: 'Mark watched today', 'aria-label': `Mark ${g.title} watched today`, onclick: () => finish(g.lead),
   }, icon('check')));
 }
@@ -201,11 +220,15 @@ function card(g) {
 /** Marks everything that's left of a title, with an undo that restores the old status. */
 function finish(item, { list, when, isNew } = {}) {
   const eps = unwatchedKeys(item, list, { specials: !prefs.ignoreSpecials && !isMovie(item) });
-  if (!eps.length) { change({ kind: 'status', id: item.id, to: 'completed' }); return; }
+  if (!eps.length) { change({ kind: 'status', key: item.key, to: 'completed' }); return; }
   if (eps.length > 30 && !confirm(`This marks ${eps.length} episodes as watched on Simkl. Continue?`)) return;
-  change({ kind: 'complete', id: item.id, eps, when, ...(isNew && { item }) });
+  mark(item, 'complete', eps, list, { when, ...(isNew && { item }) });
   toast(isMovie(item) ? `Marked watched${when ? ` on ${date(when)}` : ''}.` : `${plural(eps.length, 'episode')} marked watched.`, isNew ? null : {
-    label: 'Undo', run: () => { change({ kind: 'unwatch', id: item.id, eps }); change({ kind: 'status', id: item.id, to: item.status }); },
+    label: 'Undo', run: () => {
+      // Unwatching a film on Simkl would delete it from the library, so only move it back.
+      if (item.kind !== 'movie') mark(item, 'unwatch', eps, list);
+      change({ kind: 'status', key: item.key, to: item.status });
+    },
   });
 }
 
@@ -217,33 +240,35 @@ const entryPoint = (g) => g.counted.find((i) => i.status === 'watching') || g.co
 const picked = new Map(); // remembered broadcast season for long shows
 let shown = {}; // what the open page last drew, so a tap redraws in place without a loading flash
 
-export function titleView(id) {
+export function titleView(kind, id) {
+  const key = itemKey(kind, id);
   const root = h('div', { class: 'title' }, h('p', { class: 'empty' }, 'Loading…'));
-  const mine = state.items.get(id);
-  Promise.allSettled([api.details(id), api.episodes(id)]).then(([d, e]) => {
-    if (e.value) updateTotals(id, e.value);
-    const next = { id, detail: d.value, list: e.value, error: d.reason || e.reason };
-    if (shown.id === id && shown.detail === next.detail && shown.list === next.list) return;
+  const mine = state.items.get(key);
+  Promise.allSettled([api.details(kind, id), kind === 'movie' ? [] : api.episodes(kind, id)]).then(([d, e]) => {
+    if (e.value) updateTotals(key, e.value);
+    const next = { key, detail: d.value, list: e.value, error: d.reason || e.reason };
+    if (shown.key === key && shown.detail === next.detail && shown.list === next.list) return;
     shown = next;
     draw(next.detail, next.list, next.error);
   });
-  if (shown.id === id) draw(shown.detail, shown.list, shown.error);
+  if (shown.key === key) draw(shown.detail, shown.list, shown.error);
   else if (mine) draw(null, null, null);
   return root;
 
   function draw(detail, list, error) {
-    const item = state.items.get(id);
+    const item = state.items.get(key);
     if (!item && !detail) {
       if (error) root.replaceChildren(backLink(), h('p', { class: 'empty' }, error.message));
       return;
     }
-    const base = item || fromCatalog(detail, null);
-    const group = item ? groups().find((g) => g.items.some((i) => i.id === id)) : null;
+    const base = item || fromCatalog(detail, null, kind);
+    const group = item ? groups(kind).find((g) => g.items.some((i) => i.key === key)) : null;
     const labels = group ? seasonLabels(group.items) : new Map();
     const many = group && group.items.length > 1;
-    const air = detail?.status ? { tba: 'upcoming', ended: 'finished', airing: 'ongoing' }[detail.status] : item ? airing(item) : null;
-    const native = detail && detail.title !== base.title ? detail.title : null;
-    const meta = [formatName(base), base.year, detail?.studios?.[0]?.name, detail?.runtime && `${detail.runtime} min`].filter(Boolean).join(' · ');
+    const air = kind === 'movie' ? (Date.parse(detail?.released) > Date.now() ? 'upcoming' : null) : detail?.status ? { tba: 'upcoming', ended: 'finished', airing: 'ongoing' }[detail.status] : item ? airing(item) : null;
+    const native = detail && kind === 'anime' && detail.title !== base.title ? detail.title : null;
+    const meta = [formatName(base), detail?.year_start_end && kind === 'tv' ? detail.year_start_end : base.year, detail?.studios?.[0]?.name || detail?.director || detail?.network,
+      detail?.runtime && `${detail.runtime} min`].filter(Boolean).join(' · ');
 
     root.replaceChildren(...[
       h('div', { class: 'hero' }, detail?.fanart && art(detail.fanart, { kind: 'fanart', size: '_mobile', cls: 'fanart', eager: true }), backLink()),
@@ -253,27 +278,27 @@ export function titleView(id) {
           h('h1', {}, base.title), native && h('p', { class: 'muted' }, native),
           h('p', { class: 'muted' }, meta),
           h('div', { class: 'chips' },
-            item && chip(item.status, STATUSES[item.status]), air && chip(air === 'finished' ? '' : 'air', AIRING[air]),
+            item && chip(item.status, STATUSES[item.status]), air && chip(air === 'finished' ? '' : 'air', kind === 'movie' ? `Out ${date(detail.released)}` : AIRING[air]),
             item?.rating && chip('', `★ ${item.rating} from me`),
             detail?.ratings?.simkl?.rating && chip('', `★ ${detail.ratings.simkl.rating} on Simkl`)))),
       controls(base, item, detail, list),
       detail?.overview && h('details', { class: 'overview' }, h('summary', {}, h('span', { class: 'clamp3' }, detail.overview)),
         detail.genres?.length ? h('p', { class: 'muted' }, detail.genres.join(', ')) : null),
       many && h('section', {}, h('h2', {}, 'Seasons'), h('div', { class: 'seasons' }, group.items.map((i) => seasonCard(i, labels.get(i.id), i.id === id)))),
-      !isMovie(base) && episodeSection(base, item, list, error, detail),
-      related(detail, group),
-      h('p', { class: 'source' }, external(simklUrl(base), {}, 'View on Simkl')),
+      !isMovie(base) && episodeSection(base, item, list, error),
+      related(kind, detail, group),
+      h('p', { class: 'source' }, external(simklUrl(kind, base), {}, 'View on Simkl')),
     ].filter(Boolean));
   }
 }
 
-const backLink = () => h('button', { class: 'back', 'aria-label': 'Back', title: 'Back (Esc for library)', onclick: () => (history.length > 1 ? history.back() : (location.hash = '#/')) }, icon('back'));
+const backLink = () => h('button', { class: 'back', 'aria-label': 'Back', title: 'Back (Esc for library)', onclick: () => (history.length > 1 ? history.back() : (location.hash = `#/${prefs.tab}`)) }, icon('back'));
 
 function seasonCard(i, label, current) {
   const count = watchedCount(i);
   // Switching season replaces the page, so Back still leads out of the show.
   const swap = (e) => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey) { e.preventDefault(); location.replace(e.currentTarget.href); } };
-  return h('a', { class: `season ${i.status}`, href: `#/title/${i.id}`, 'aria-current': current && 'true', onclick: swap },
+  return h('a', { class: `season ${i.status}`, href: link(i.kind, i.id), 'aria-current': current && 'true', onclick: swap },
     art(i.poster, { size: '_c', fallback: label }),
     h('div', {}, h('h3', {}, label),
       h('p', { class: 'muted' }, isMovie(i) ? STATUSES[i.status] : `${count} of ${i.total || '?'} watched`),
@@ -282,8 +307,8 @@ function seasonCard(i, label, current) {
 
 function controls(base, item, detail, list) {
   if (!api.canWrite()) return null;
-  const setStatus = (to) => change({ kind: 'status', id: base.id, to, ...(!item && { item: fromCatalog(detail, to) }) });
-  const upcoming = detail?.status === 'tba' || (item && airing(item) === 'upcoming');
+  const setStatus = (to) => change({ kind: 'status', key: base.key, to, ...(!item && { item: fromCatalog(detail, to, base.kind) }) });
+  const upcoming = detail?.status === 'tba' || Date.parse(detail?.released) > Date.now() || (item && airing(item) === 'upcoming');
   const film = isMovie(base) && !upcoming && movieDate(base, item, list);
   if (!item) {
     return h('div', { class: 'controls' }, film,
@@ -296,7 +321,7 @@ function controls(base, item, detail, list) {
     h('label', { class: 'select' }, h('span', {}, 'My status'), h('select', { onchange: (e) => {
       const to = e.target.value;
       if (to === 'completed') finish(item, { list }); else setStatus(to);
-      e.target.value = state.items.get(item.id).status; // stays put if you cancelled
+      e.target.value = state.items.get(item.key).status; // stays put if you cancelled
     } }, options.map(([k, v]) => h('option', { value: k, selected: k === item.status }, v)))),
     left > 0 && h('button', { onclick: () => finish(item, { list }) }, icon('check'), `Mark ${plural(left, 'remaining episode')} watched`),
     film, rating(item));
@@ -312,7 +337,7 @@ function movieDate(base, item, list) {
     const when = dayToIso(field.value);
     if (!done) { finish(item || base, { list, when, isNew: !item }); return; }
     const eps = Object.keys(item.watched).filter((k) => k[0] !== 's');
-    change({ kind: 'date', id: item.id, when, eps });
+    change({ kind: 'date', key: item.key, when, eps });
     toast(`Watch date changed to ${date(when)}.`);
   } }, h('label', {}, h('span', {}, 'Watched on'), field),
   h('button', { class: done ? '' : 'primary' }, done ? 'Save date' : [icon('check'), 'Mark watched']));
@@ -321,8 +346,8 @@ function movieDate(base, item, list) {
 function rating(item) {
   const rate = (n) => {
     const before = item.rating;
-    change({ kind: 'rate', id: item.id, rating: n });
-    toast(n ? `Rated ${n} out of 10.` : 'Rating removed.', { label: 'Undo', run: () => change({ kind: 'rate', id: item.id, rating: before }) });
+    change({ kind: 'rate', key: item.key, rating: n });
+    toast(n ? `Rated ${n} out of 10.` : 'Rating removed.', { label: 'Undo', run: () => change({ kind: 'rate', key: item.key, rating: before }) });
   };
   return h('div', { class: 'rating', role: 'group', 'aria-label': 'My rating' },
     h('span', {}, 'My rating ', h('b', {}, item.rating ? `${item.rating}/10` : 'not rated')),
@@ -332,7 +357,7 @@ function rating(item) {
     }, icon('star')))));
 }
 
-function episodeSection(base, item, list, error, detail) {
+function episodeSection(base, item, list, error) {
   const head = (extra) => h('div', { class: 'section-head' }, h('h2', {}, 'Episodes'), extra);
   if (!list) {
     return h('section', {}, head(), h('p', { class: 'muted' }, error ? `Episode list unavailable. ${error.message}` : 'Loading episodes…'));
@@ -343,10 +368,10 @@ function episodeSection(base, item, list, error, detail) {
   const watched = item?.watched || {};
   const seen = (ep) => epKey(ep) in watched;
   const main = seasons.filter((s) => s.number > 0);
-  const chosen = seasons.find((s) => s.number === picked.get(base.id))
+  let chosen = seasons.find((s) => s.number === picked.get(base.key))
     || main.find((s) => s.eps.some((e) => e.aired && !seen(e))) || main.at(-1) || seasons[0];
   const body = h('div', {});
-  const act = (kind, eps) => change({ kind, id: base.id, eps, ...(!item && { item: fromCatalog(detail || { ids: { simkl: base.id }, title: base.title }, 'watching') }) });
+  const act = (kind, eps) => mark(base, kind, eps, list, !item && { item: { ...base, status: 'watching', total: list.filter((e) => epKey(e)[0] !== 's').length } });
 
   function show(season) {
     const aired = season.eps.filter((e) => e.aired);
@@ -359,9 +384,9 @@ function episodeSection(base, item, list, error, detail) {
         h('p', { class: 'muted' }, `${aired.length - left.length} of ${season.eps.length} watched`,
           season.eps.length > aired.length ? ` · ${season.eps.length - aired.length} not aired yet` : '')),
       api.canWrite() && left.length > 1 && (seasons.length > 1 || !item) && h('button', { class: 'quiet', onclick: () => {
-        const keys = left.map(epKey);
+        const keys = left.map((e) => epKey(e));
         act('watch', keys);
-        toast(`${plural(keys.length, 'episode')} marked watched.`, { label: 'Undo', run: () => change({ kind: 'unwatch', id: base.id, eps: keys }) });
+        toast(`${plural(keys.length, 'episode')} marked watched.`, { label: 'Undo', run: () => mark(base, 'unwatch', keys, list) });
       } }, `Mark ${season.number ? 'this season’s' : 'these'} ${left.length} episodes watched`),
       h('ol', { class: 'episodes' }, season.eps.map((ep) => row(ep, season))),
     ].filter(Boolean));
@@ -382,75 +407,84 @@ function episodeSection(base, item, list, error, detail) {
         class: 'tick', disabled: !api.canWrite(), 'aria-pressed': String(on), 'aria-label': `${name} watched`,
         onclick: () => {
           if (on) return act('unwatch', [key]);
-          const before = season.eps.filter((e) => e.aired && !seen(e) && key[0] !== 's' && epKey(e)[0] !== 's' && e.episode < ep.episode).map(epKey);
+          const before = season.eps.filter((e) => e.aired && !seen(e) && key[0] !== 's' && epKey(e)[0] !== 's' && e.episode < ep.episode).map((e) => epKey(e));
           act('watch', [key]);
-          if (before.length) toast(`${name} marked watched.`, { label: `Also mark ${plural(before.length, 'earlier one')}`, run: () => change({ kind: 'watch', id: base.id, eps: before }) });
+          if (before.length) toast(`${name} marked watched.`, { label: `Also mark ${plural(before.length, 'earlier one')}`, run: () => mark(base, 'watch', before, list) });
           return undefined;
         },
       }, icon('check')));
   }
 
   show(chosen);
-  const picker = seasons.length > 1 && h('label', { class: 'select' }, h('span', { class: 'sr' }, 'Season'), h('select', {
-    onchange: (e) => { const s = seasons[e.target.value]; picked.set(base.id, s.number); show(s); },
-  }, seasons.map((s, n) => h('option', { value: n, selected: s === chosen },
-    `${s.number ? `Season ${s.number}` : 'Specials'} (${s.eps.filter(seen).length}/${s.eps.length})`))));
-  return h('section', {}, head(picker), body);
+  const pills = seasons.length > 1 && h('div', { class: 'season-pills', role: 'group', 'aria-label': 'Season' }, seasons.map((s) => {
+    const done = s.eps.filter(seen).length;
+    const label = s.number ? `Season ${s.number}` : 'Specials';
+    return h('button', { 'aria-label': `${label}, ${done} of ${s.eps.length} watched`, 'aria-pressed': String(s === chosen), onclick: (e) => {
+      picked.set(base.key, s.number); chosen = s; show(s);
+      for (const b of pills.children) b.setAttribute('aria-pressed', String(b === e.currentTarget));
+    } }, h('span', {}, label), h('small', {}, `${done}/${s.eps.length}`), h('i', { vars: { '--p': pct(done, s.eps.length) } }));
+  }));
+  // Bring the open season into view without moving the page itself.
+  if (pills) setTimeout(() => { const on = pills.querySelector('[aria-pressed=true]'); if (on) pills.scrollLeft = on.offsetLeft - 60; });
+  return h('section', {}, head(), pills, body);
 }
 
-function related(detail, group) {
+function related(kind, detail, group) {
   const have = new Set((group?.items || []).map((i) => i.id));
   const list = (detail?.relations || []).filter((r) => !have.has(r.ids.simkl));
   if (!list.length) return null;
   return h('section', {}, h('h2', {}, 'More from this story'), h('div', { class: 'row posters' }, list.map((r) => {
-    const mine = state.items.get(r.ids.simkl);
-    return poster(r, [r.relation_type && r.relation_type[0].toUpperCase() + r.relation_type.slice(1), r.year].filter(Boolean).join(' · '),
+    const mine = state.items.get(itemKey(kind, r.ids.simkl));
+    return poster(kind, r, [r.relation_type && r.relation_type[0].toUpperCase() + r.relation_type.slice(1), r.year].filter(Boolean).join(' · '),
       mine ? chip(mine.status, STATUSES[mine.status]) : chip('', 'Not in your library'));
   })));
 }
 
-const poster = (r, line, extra) => h('a', { class: 'card', href: `#/title/${r.ids.simkl || r.ids.simkl_id}` },
+const poster = (kind, r, line, extra) => h('a', { class: 'card', href: link(kind, r.ids.simkl || r.ids.simkl_id) },
   art(r.poster, { fallback: r.en_title || r.title }), h('h3', { class: 'clamp2' }, r.en_title || r.title),
   h('p', { class: 'muted' }, line), extra && h('div', { class: 'chips' }, extra));
 
 /* ---------- Discover ---------- */
 
 const ask = { mood: '', format: 'any' };
-let recs = null; // {key, list}
+const recs = {}; // per kind: {key, found}
 
 export function discoverView() {
-  const items = allItems();
+  const kind = prefs.discover;
+  const items = allItems(kind);
   const recBox = h('div', {}, h('p', { class: 'muted' }, 'Comparing your favourites with what other fans recommend…'));
   const trendBox = h('div', { class: 'row posters' });
 
   const seeds = pickSeeds(items);
   const key = seeds.map((s) => s.id).join();
   (async () => {
-    if (!seeds.length) return recBox.replaceChildren(h('p', { class: 'muted' }, 'Watch or rate a few shows and your picks will appear here.'));
-    if (recs?.key !== key) {
+    if (!seeds.length) return recBox.replaceChildren(h('p', { class: 'muted' }, `Watch or rate a few ${KINDS[kind].many} and your picks will appear here.`));
+    if (recs[kind]?.key !== key) {
       const found = new Map(); const queue = [...seeds]; let failure;
       await Promise.all([1, 2, 3].map(async () => {
-        for (let s; (s = queue.shift());) await api.details(s.id).then((d) => found.set(s.id, d), (e) => { failure = e; });
+        for (let s; (s = queue.shift());) await api.details(kind, s.id).then((d) => found.set(s.id, d), (e) => { failure = e; });
       }));
       if (!found.size && failure) return recBox.replaceChildren(h('p', { class: 'muted' }, failure.message));
-      recs = { key, found };
+      recs[kind] = { key, found };
     }
-    const list = rankRecommendations(seeds, recs.found, allItems());
-    return recBox.replaceChildren(list.length ? h('div', { class: 'grid' }, list.map(({ item, because }) => poster(item,
-      `Because of ${because.slice(0, 2).join(' and ')}`, chip('', [formatName({ type: item.anime_type }), item.year].filter(Boolean).join(', ')))))
+    const list = rankRecommendations(seeds, recs[kind].found, allItems(kind), kind);
+    return recBox.replaceChildren(list.length ? h('div', { class: 'grid' }, list.map(({ item, because }) => poster(kind, item,
+      `Because of ${because.slice(0, 2).join(' and ')}`, chip('', [kind === 'anime' && formatName({ type: item.anime_type }), item.year].filter(Boolean).join(', ')))))
       : h('p', { class: 'muted' }, 'You already track everything fans of your favourites suggest. Try the Claude prompt above.'));
   })();
-  api.trending().then((list) => trendBox.replaceChildren(...freshTrending(list, items).map((t) =>
-    poster({ ...t, en_title: t.title }, (t.genres || []).slice(0, 2).join(', '), chip('', formatName({ type: t.anime_type }))))),
+  api.trending(kind).then((list) => trendBox.replaceChildren(...freshTrending(list, items).map((t) =>
+    poster(kind, { ...t, en_title: t.title }, (t.genres || []).slice(0, 2).join(', '), kind === 'anime' && chip('', formatName({ type: t.anime_type }))))),
   (e) => trendBox.replaceChildren(h('p', { class: 'muted' }, e.message)));
 
-  return [h('header', { class: 'top' }, h('h1', {}, 'Discover')), banner(), claudeBox(),
+  return [h('header', { class: 'top' }, h('h1', {}, 'Discover'),
+    h('label', { class: 'select' }, h('span', { class: 'sr' }, 'Show me'), h('select', { 'aria-label': 'Show me', onchange: (e) => setPref('discover', e.target.value) },
+      Object.entries(KINDS).map(([k, v]) => h('option', { value: k, selected: k === kind }, v.name))))), banner(), claudeBox(kind),
     h('section', {}, h('h2', {}, 'Picked from your ratings'), recBox),
     h('section', {}, h('h2', {}, 'Trending on Simkl this month'), trendBox)].filter(Boolean);
 }
 
-function claudeBox() {
-  const text = () => claudePrompt(groups(), ask);
+function claudeBox(kind) {
+  const text = () => claudePrompt(groups(kind), { ...ask, kind });
   const out = h('textarea', { readonly: true, rows: 10, 'aria-label': 'Prompt for Claude' });
   const refreshText = () => { out.value = text(); };
   refreshText();
@@ -460,11 +494,11 @@ function claudeBox() {
     }
   };
   const preview = h('details', {}, h('summary', {}, 'See the prompt'), out);
-  return h('section', { class: 'panel' }, h('h2', {}, 'Ask Claude for recommendations'),
+  return h('section', { class: 'panel' }, h('h2', {}, `Ask Claude for ${KINDS[kind].many}`),
     h('p', { class: 'muted' }, 'Builds a prompt from what you finished, rated and dropped.'),
     h('div', { class: 'ask' },
       h('label', {}, 'In the mood for (optional)', h('input', { value: ask.mood, placeholder: 'something short and funny', oninput: (e) => { ask.mood = e.target.value; refreshText(); } })),
-      h('label', {}, 'Format', h('select', { onchange: (e) => { ask.format = e.target.value; refreshText(); } },
+      kind === 'anime' && h('label', {}, 'Format', h('select', { onchange: (e) => { ask.format = e.target.value; refreshText(); } },
         [['any', 'Anything'], ['series', 'Series'], ['movie', 'Movies']].map(([v, t]) => h('option', { value: v, selected: ask.format === v }, t))))),
     h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: copy }, 'Copy prompt'),
       external('https://claude.ai/new', { class: 'button' }, 'Open Claude')), preview);
@@ -474,7 +508,6 @@ function claudeBox() {
 
 export function settingsView() {
   const items = allItems();
-  const episodes = items.reduce((n, i) => n + watchedCount(i), 0);
   // A sync finishing must not wipe a half-typed client ID or the sign-in code.
   if (!api.signedIn()) document.getElementById('view').dataset.live = 'self';
   return [h('header', { class: 'top' }, h('h1', {}, 'Settings')), api.signedIn() && banner(),
@@ -494,7 +527,11 @@ export function settingsView() {
             } }, 'Sign out'))]
           : signIn()),
     items.length ? h('section', { class: 'panel' }, h('h2', {}, 'Your library'),
-      h('p', {}, `${plural(items.length, 'title')}, ${plural(episodes, 'episode')} watched.`)) : null,
+      Object.entries(KINDS).map(([kind, { name }]) => {
+        const mine = items.filter((i) => i.kind === kind);
+        const seen = mine.reduce((n, i) => n + watchedCount(i), 0);
+        return h('p', {}, h('b', {}, `${name}: `), `${plural(mine.length, 'title')}, ${kind === 'movie' ? `${seen} watched` : `${plural(seen, 'episode')} watched`}.`);
+      })) : null,
     h('section', { class: 'panel' }, h('h2', {}, 'Specials'),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: prefs.ignoreSpecials, onchange: (e) => setPref('ignoreSpecials', e.target.checked) }), 'Ignore specials and OVAs'),
       h('p', { class: 'muted' }, 'Marking a whole anime as watched skips its specials, and they don’t count towards a show’s status or progress. You can still mark them one by one.')),

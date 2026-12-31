@@ -1,7 +1,7 @@
 {
-  "name": "Anime Tracker",
-  "short_name": "Anime",
-  "description": "Your Simkl anime library, season by season and episode by episode.",
+  "name": "Tracker",
+  "short_name": "Tracker",
+  "description": "Your anime, TV series and movies on Simkl, episode by episode.",
   "id": "./",
   "start_url": "./",
   "scope": "./",

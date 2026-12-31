@@ -13,7 +13,9 @@ export function h(tag, props = {}, ...children) {
 }
 
 const PATHS = {
-  library: 'M4 5h4v14H4zM10 5h4v14h-4zM16.5 5.6l3.6-.9 2.4 13.5-3.6.9z',
+  anime: 'M4 5h4v14H4zM10 5h4v14h-4zM16.5 5.6l3.6-.9 2.4 13.5-3.6.9z',
+  tv: 'M4 8h16v11H4zM8 3.5L12 8l4-4.5',
+  movie: 'M4 5h16v14H4zM8.5 5v14M15.5 5v14M4 9.7h4.5M4 14.3h4.5M15.5 9.7H20M15.5 14.3H20',
   discover: 'M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2z',
   star: 'M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z',
   settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5',

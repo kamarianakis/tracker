@@ -1,6 +1,6 @@
 // Offline support: app files come from the network first (so updates arrive), with
 // the saved copy as a fallback. Artwork is kept after its first download.
-const SHELL = 'shell-v2';
+const SHELL = 'shell-v3';
 const ART = 'art-v1';
 const ART_LIMIT = 800;
 const FILES = ['./', 'css/app.css', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png',

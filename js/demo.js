@@ -25,6 +25,19 @@ const EXTRA = [
   [1738291, 'Demon Slayer: Mugen Train Arc', 2021, 'tv', '12/1285113329e1dc0658', '11/11911506644ed33320', 7, 0, 0, null, null, '348545', [2], 'ufotable'],
   [670957, 'Elegant Yokai Apartment Life', 2017, 'tv', '71/71217762212a75abd', '57/5725650d649622f65', 26, 0, 0, null, null, '329827', [1], 'Shin-Ei Animation'],
 ];
+// TV: seasons is the length of each season. Movies use only the first columns.
+const TV = [
+  [17465, 'Game of Thrones', 2011, '57/5742576cd8f59fcb0', '65/6517069dc223b367', [10, 10, 10, 10, 10, 10, 7, 6], 0, 73, 'completed', 8, 'HBO'],
+  [1800885, 'Tulsa King', 2022, '13/13620643da6d84e5c8', '12/125252018ebb0cffc4', [9, 10, 10, 10], 4, 19, 'watching', 7, 'Paramount+'],
+  [1578542, 'Only Murders in the Building', 2021, '11/1153442875894aa160', '11/115338102587534af8', [10, 10, 10, 10, 10, 10], 0, 0, 'plantowatch', null, 'Hulu'],
+  [1644988, 'Abbott Elementary', 2021, '12/12971847a08c934fe2', '12/125023356c4ec828df', [13, 22, 14, 22, 22, 12], 0, 0, null, null, 'ABC'],
+];
+const MOVIES = [
+  [53536, 'Terminator 3: Rise of the Machines', 2003, '65/6539476cfb917cac9', '97/9787416a4064866d5', 'completed', 6, 'Jonathan Mostow'],
+  [656838, 'Dune', 2021, '95/95833425cbe30c87e', '19/19728625a967e77d0a', 'completed', 9, 'Denis Villeneuve'],
+  [1321382, 'Dune: Part Two', 2024, '13/13998627ed34118524', '15/154230858b401eea4f', 'plantowatch', null, 'Denis Villeneuve'],
+  [2604475, 'The Odyssey', 2026, '20/20233461737b3bf5ec', '20/20885407cd1bfacce4', null, null, 'Christopher Nolan'],
+];
 const STILLS = { '831411:1': '83/8351897a97a89d0e7', '831411:2': '83/8362c0d76f3a3a7f', '39687:1': '26/26148581d640c58b8' };
 const NAMES = { '831411:1': 'Cruelty', '831411:2': 'Trainer Sakonji Urokodaki', '39687:1': 'To You, 2000 Years in the Future: The Fall of Zhiganshina (1)' };
 const OP_STARTS = [1, 9, 31, 48, 61, 70, 92, 131, 144, 196, 207, 326, 382, 482, 575, 629, 747, 783, 878, 892, 1089, 1156];
@@ -61,12 +74,43 @@ const detail = (t) => ({
   relations: t.tvdb === '348545' ? [{ ...brief(byId(1738291)), relation_type: 'sequel' }, { ...brief(byId(1043309)), relation_type: 'summary' }] : [],
 });
 
+const tvs = TV.map(([id, title, year, poster, fanart, lengths, notAired, seen, status, rating, network]) => ({ id, title, year, poster, fanart, lengths, notAired, seen, status, rating, network, total: lengths.reduce((a, b) => a + b) }));
+const films = MOVIES.map(([id, title, year, poster, fanart, status, rating, director]) => ({ id, title, year, poster, fanart, status, rating, director }));
+const card = (t, type) => ({ title: t.title, year: t.year, poster: t.poster, type, ids: { simkl: t.id, slug: '' } });
+const tvEpisodes = (t) => t.lengths.flatMap((n, s) => Array.from({ length: n }, (_, i) => ({ season: s + 1, episode: i + 1 })))
+  .map((e, i) => ({ ...e, title: `Episode ${e.episode}`, type: 'episode', aired: i < t.total - t.notAired, img: null, description: null, date: day((t.total - t.notAired - i) * 7) }));
+const tvRows = () => tvs.filter((t) => t.status).map((t) => {
+  const eps = tvEpisodes(t); const next = eps[t.seen];
+  return {
+    added_to_watchlist_at: day(300), last_watched_at: t.seen ? day(4) : null, user_rating: t.rating, status: t.status,
+    watched_episodes_count: t.seen, total_episodes_count: t.total, not_aired_episodes_count: t.notAired,
+    next_to_watch: next?.aired ? `S${String(next.season).padStart(2, '0')}E${String(next.episode).padStart(2, '0')}` : null,
+    show: card(t), seasons: t.lengths.map((_, s) => ({ number: s + 1, episodes: eps.slice(0, t.seen).filter((e) => e.season === s + 1).map((e) => ({ number: e.episode, watched_at: day(4) })) })),
+  };
+});
+const filmRows = () => films.filter((t) => t.status).map((t) => ({ added_to_watchlist_at: day(90), last_watched_at: t.status === 'completed' ? day(30) : null, user_rating: t.rating, status: t.status, movie: card(t) }));
+function other(path) {
+  const id = Number(path.split('/').pop()); const tv = path.startsWith('/tv/');
+  const t = (tv ? tvs : films).find((x) => x.id === id);
+  if (path.startsWith('/tv/episodes/')) return t ? tvEpisodes(t) : [];
+  return t ? {
+    ...card(t, tv ? 'show' : 'movie'), fanart: t.fanart, genres: ['Drama'], runtime: tv ? 45 : 140, network: t.network, director: t.director,
+    overview: 'Sample overview. With your account connected, Simkl’s description appears here.', ratings: { simkl: { rating: 8.2 } },
+    ...(tv ? { status: t.notAired ? 'airing' : 'ended', total_episodes: t.total } : { released: `${t.year}-03-01` }),
+    users_recommendations: (tv ? tvs : films).filter((x) => x !== t).map((x) => ({ ...card(x, tv ? 'tv' : 'movie'), users_percent: '20%' })), similar: [],
+  } : [];
+}
+
 export async function mock(path, { body }) {
   await new Promise((r) => setTimeout(r, 120));
   if (path === '/sync/activities') return { all: 'demo', anime: {} };
+  if (path === '/sync/all-items/shows') return { shows: tvRows() };
+  if (path === '/sync/all-items/movies') return { movies: filmRows() };
   if (path.startsWith('/sync/all-items')) return { anime: rows() };
   if (body) return { added: {}, not_found: {} };
-  if (path === '/trending') return all.filter((t) => t.poster).map((t) => ({ ...brief(t), ids: { simkl_id: t.id, tvdb: t.tvdb }, genres: ['Action', 'Fantasy'] }));
+  if (path === '/trending/tv' || path === '/trending/movie') return (path.endsWith('tv') ? tvs : films).map((t) => ({ ...card(t), ids: { simkl_id: t.id }, genres: ['Drama'] }));
+  if (path.startsWith('/tv/') || path.startsWith('/movies/')) return other(path);
+  if (path === '/trending/anime') return all.filter((t) => t.poster).map((t) => ({ ...brief(t), ids: { simkl_id: t.id, tvdb: t.tvdb }, genres: ['Action', 'Fantasy'] }));
   const t = byId(path.split('/').pop());
   return path.startsWith('/anime/episodes/') ? (t ? episodeList(t) : []) : (t ? detail(t) : []);
 }

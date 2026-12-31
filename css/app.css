@@ -51,7 +51,7 @@ button:disabled { opacity: .6; cursor: default; }
 
 #tabs { position: fixed; inset: auto 0 0; display: flex; justify-content: center; padding: 6px var(--side) calc(6px + env(safe-area-inset-bottom)); background: color-mix(in srgb, var(--panel) 92%, transparent); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border-top: 1px solid var(--line); z-index: 5; }
 #tabs[hidden] { display: none; }
-#tabs a { flex: 0 1 140px; display: grid; justify-items: center; gap: 1px; padding: 4px; font-size: .72rem; font-weight: 600; text-decoration: none; color: var(--muted); border-radius: 10px; }
+#tabs a { flex: 1 1 0; max-width: 140px; min-width: 0; white-space: nowrap; display: grid; justify-items: center; gap: 1px; padding: 4px; font-size: .72rem; font-weight: 600; text-decoration: none; color: var(--muted); border-radius: 10px; }
 #tabs a[aria-current] { color: var(--text); }
 #tabs a[aria-current] .icon { color: var(--accent); }
 #toast { position: fixed; inset: auto var(--side) calc(84px + env(safe-area-inset-bottom)); display: grid; justify-items: center; pointer-events: none; z-index: 9; }
@@ -137,6 +137,11 @@ details[open] > summary [class*="clamp"] { -webkit-line-clamp: none; }
 
 section:not(.panel, .welcome) > h2 { margin-bottom: 10px; } .upnext > h2, .seasons { margin-top: 0; } section:has(> .row) > h2 { margin-bottom: 0; }
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.season-pills { display: flex; gap: 8px; overflow-x: auto; position: relative; margin: 0 calc(-1 * var(--side)) 14px; padding: 3px var(--side) 8px; scrollbar-width: none; }
+.season-pills button { flex: none; display: grid; grid-template-columns: auto auto; gap: 5px 10px; padding: 8px 12px; font-size: .9rem; }
+.season-pills small { color: var(--muted); font-variant-numeric: tabular-nums; align-self: center; }
+.season-pills i { grid-column: 1 / -1; height: 5px; border-radius: 3px; background: linear-gradient(var(--completed), var(--completed)) 0 / var(--p) 100% no-repeat var(--line); }
+.season-pills [aria-pressed=true] { box-shadow: 0 0 0 2px var(--accent); background: var(--panel); }
 .season-line { display: grid; gap: 6px; margin-bottom: 12px; }
 .cells { display: flex; gap: 3px; height: 14px; }
 .cells i { flex: 1; border-radius: 3px; background: var(--raise); } .cells .on { background: var(--completed); }

@@ -40,7 +40,7 @@ test('groups seasons by shared show ID but never movies', () => {
     row(1, { status: 'completed', show: { title: 'A', ids: { simkl: 1, tvdb: '9' } } }),
     row(3, { anime_type: 'movie', show: { title: 'Film', ids: { simkl: 3, tvdb: '9' } } }),
     row(4),
-  ].map(m.normalize));
+  ].map((r) => m.normalize(r)));
   assert.equal(g.length, 3);
   const a = g.find((x) => x.items.length === 2);
   assert.deepEqual(a.items.map((i) => i.id), [1, 2]);
@@ -89,9 +89,43 @@ test('a movie is marked on the chosen day, re-dated and rated', () => {
 });
 test('ignoring specials keeps an unwatched OVA from holding a show back', () => {
   const list = [row(1, { status: 'completed', watched_episodes_count: 12, show: { title: 'A', ids: { simkl: 1, tvdb: '9' } } }),
-    row(2, { status: 'plantowatch', anime_type: 'ova', show: { title: 'A OVA', ids: { simkl: 2, tvdb: '9' } } })].map(m.normalize);
+    row(2, { status: 'plantowatch', anime_type: 'ova', show: { title: 'A OVA', ids: { simkl: 2, tvdb: '9' } } })].map((r) => m.normalize(r));
   const [on] = m.groupItems(list, { ignoreSpecials: true }); const [off] = m.groupItems(list);
   assert.deepEqual([on.status, on.total, on.items.length], ['completed', 12, 2]);
   assert.deepEqual([off.status, off.total], ['plantowatch', 24]);
   assert.equal(m.groupItems([list[1]], { ignoreSpecials: true })[0].total, 12);
+});
+
+const tvRow = (o = {}) => ({ status: 'watching', watched_episodes_count: 2, total_episodes_count: 5, not_aired_episodes_count: 0, next_to_watch: 'S02E01',
+  seasons: [{ number: 1, episodes: [{ number: 1 }, { number: 2 }] }], show: { title: 'T', ids: { simkl: 7 } }, ...o });
+const tvList = [[1, 1], [1, 2], [2, 1], [2, 2], [2, 3]].map(([season, episode]) => ({ season, episode, type: 'episode', aired: true })).concat({ season: 0, episode: 1, type: 'special', aired: true });
+test('TV episodes keep their season, and the next one crosses into a new season', () => {
+  const it = m.normalize(tvRow(), 'tv');
+  assert.deepEqual(Object.keys(it.watched), ['1x1', '1x2']);
+  assert.deepEqual([m.nextEpisode(it).season, m.nextEpisode(it).episode, m.nextEpisode(it).key], [2, 1, '2x1']);
+  const next = m.nextInList(tvList, { ...it.watched, '2x1': 1 });
+  assert.equal(m.nextEpisode(m.applyOp(it, { kind: 'watch', eps: ['2x1'], next })).key, '2x2');
+  assert.equal(m.nextEpisode(m.applyOp(it, { kind: 'watch', eps: ['2x1'] })), null);
+  assert.deepEqual(m.unwatchedKeys(it, tvList), ['2x1', '2x2', '2x3']);
+  for (const k of ['5', '2x5', 's5']) assert.equal(m.parseKey(k).number, 5);
+});
+test('a TV show completed in one tap gets its episodes from the list', () => {
+  const it = m.normalize(tvRow({ status: 'completed', watched_episodes_count: 5, seasons: [], next_to_watch: null }), 'tv');
+  assert.equal(m.watchedCount(it), 5);
+  assert.deepEqual(Object.keys(m.fillFromList(it, tvList).watched), ['1x1', '1x2', '2x1', '2x2', '2x3']);
+});
+test('movies count as one thing to watch and can go back to the plan', () => {
+  const it = m.normalize({ status: 'completed', last_watched_at: '2024-01-01T00:00:00Z', watched_episodes_count: 0, total_episodes_count: 0, movie: { title: 'F', ids: { simkl: 7 } } }, 'movie');
+  assert.deepEqual([it.key, m.watchedCount(it), it.total], ['movie:7', 1, 1]);
+  assert.equal(m.watchedCount(m.applyOp(it, { kind: 'status', to: 'plantowatch' })), 0);
+});
+test('the same Simkl ID in two catalogs stays separate; TV is never merged', () => {
+  const tv = m.normalize(tvRow({ show: { title: 'T', ids: { simkl: 1, tvdb: '9' } } }), 'tv');
+  assert.equal(m.groupItems([tv, m.normalize(row(1, { show: { title: 'A', ids: { simkl: 1, tvdb: '9' } } }))]).length, 2);
+});
+test('recommendations stay within the chosen kind', () => {
+  const seed = m.normalize(tvRow({ user_rating: 9 }), 'tv');
+  const d = { type: 'show', users_recommendations: [{ title: 'x', type: 'tv', ids: { simkl: 8 } }, { title: 'y', type: 'anime', ids: { simkl: 9 } }, { title: 'z', type: 'movie', ids: { simkl: 10 } }] };
+  assert.deepEqual(m.rankRecommendations([seed], new Map([[7, d]]), [seed], 'tv').map((r) => r.item.title), ['x']);
+  assert.match(m.claudePrompt([], { kind: 'movie' }), /Recommend 10 movies[^]*runtime, director[^]*# My movies/);
 });

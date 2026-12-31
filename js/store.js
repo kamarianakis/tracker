@@ -1,10 +1,13 @@
 import * as db from './db.js';
 import { authed, ApiError } from './api.js';
-import { normalize, applyOp } from './model.js';
+import { normalize, applyOp, fillFromList, itemKey, parseKey } from './model.js';
 
-const FULL = {
-  extended: 'full,full_anime_seasons', episode_watched_at: 'yes', include_all_episodes: 'yes',
-  next_watch_info: 'yes', language: 'en',
+const EPISODES = { extended: 'full', episode_watched_at: 'yes', include_all_episodes: 'yes', next_watch_info: 'yes', language: 'en' };
+// How each catalog is named in Simkl's sync calls.
+const SOURCES = {
+  anime: { path: 'anime', activity: 'anime', params: { ...EPISODES, extended: 'full,full_anime_seasons' } },
+  tv: { path: 'shows', activity: 'tv_shows', params: EPISODES },
+  movie: { path: 'movies', activity: 'movies', params: { language: 'en' } },
 };
 const LISTS = ['watching', 'plantowatch', 'hold', 'completed', 'dropped'];
 
@@ -12,7 +15,7 @@ export const state = {
   items: new Map(), snapshot: null, syncedAt: 0, fullAt: 0, outbox: [], syncing: false, error: null, ready: false,
 };
 /** Choices for this device only. */
-export const prefs = { ignoreSpecials: true, ...JSON.parse(localStorage.getItem('prefs') || '{}') };
+export const prefs = { ignoreSpecials: true, tab: 'anime', discover: 'anime', ...JSON.parse(localStorage.getItem('prefs') || '{}') };
 export function setPref(key, value) {
   prefs[key] = value;
   localStorage.setItem('prefs', JSON.stringify(prefs));
@@ -22,19 +25,24 @@ export function setPref(key, value) {
 const bus = new EventTarget();
 export const onChange = (fn) => bus.addEventListener('change', fn);
 const changed = () => bus.dispatchEvent(new Event('change'));
-export const allItems = () => [...state.items.values()];
+export const allItems = (kind) => [...state.items.values()].filter((i) => !kind || i.kind === kind);
 
 export async function load() {
   const saved = await db.get('library').catch(() => null);
-  if (saved) {
-    state.items = new Map(saved.items.map((i) => [i.id, i]));
+  if (saved && saved.version !== 2) {
+    // Saved when the app only knew anime: show it as it is, and download everything once.
+    state.items = new Map(saved.items.map((i) => [itemKey('anime', i.id), {
+      ...i, kind: 'anime', key: itemKey('anime', i.id), nextKey: i.nextMark ? String(i.nextMark) : null,
+    }]));
+  } else if (saved) {
+    state.items = new Map(saved.items.map((i) => [i.key, i]));
     state.snapshot = saved.snapshot; state.syncedAt = saved.syncedAt; state.fullAt = saved.fullAt || 0;
   }
-  state.outbox = (await db.get('outbox').catch(() => null)) || [];
+  state.outbox = ((await db.get('outbox').catch(() => null)) || []).map((op) => ({ ...op, key: op.key || itemKey('anime', op.id) }));
   state.ready = true;
 }
 
-const save = () => db.set('library', { items: allItems(), snapshot: state.snapshot, syncedAt: state.syncedAt, fullAt: state.fullAt });
+const save = () => db.set('library', { version: 2, items: allItems(), snapshot: state.snapshot, syncedAt: state.syncedAt, fullAt: state.fullAt });
 const saveOutbox = () => db.set('outbox', state.outbox);
 
 export async function reset() {
@@ -45,62 +53,67 @@ export async function reset() {
 
 /* ---------- Reading from Simkl ---------- */
 
-async function fullLibrary() {
-  const rows = (r) => r?.anime || [];
-  try { return rows(await authed('/sync/all-items/anime', { params: FULL })); } catch (e) {
+async function fullLibrary({ path, params }) {
+  const rows = (r) => r?.[path] || [];
+  try { return rows(await authed(`/sync/all-items/${path}`, { params })); } catch (e) {
     if (e.code !== 'max_items') throw e;
   }
   // Very large library: fetch one list at a time, with fewer rows if still too big.
   const out = [];
   for (const list of LISTS) {
-    const path = `/sync/all-items/anime/${list}`;
-    out.push(...rows(await authed(path, { params: FULL }).catch((e) => {
-      if (e.code !== 'max_items') throw e;
-      return authed(path, { params: { ...FULL, include_all_episodes: 'original' } });
+    out.push(...rows(await authed(`/sync/all-items/${path}/${list}`, { params }).catch((e) => {
+      if (e.code !== 'max_items' || !params.include_all_episodes) throw e;
+      return authed(`/sync/all-items/${path}/${list}`, { params: { ...params, include_all_episodes: 'original' } });
     })));
   }
   return out;
 }
 
-const merge = (rows, into) => {
-  for (const row of rows) { const it = normalize(row); into.set(it.id, it); }
-};
+const rowId = (row) => (row.show || row.anime || row.movie).ids.simkl;
+
+/** Shows new data at once, keeping taps that are still waiting to be sent. */
+function commit(items) {
+  state.items = items;
+  for (const op of state.outbox) applyLocal(op);
+  changed();
+}
 
 async function pull() {
   // Read the timestamps before the data, so a change made meanwhile is caught next time.
   const now = await authed('/sync/activities');
   const old = state.snapshot;
-  if (!old) {
-    const items = new Map();
-    merge(await fullLibrary(), items);
-    state.items = items;
-    state.fullAt = Date.now();
-  } else if (now.all !== old.all) {
-    const a = now.anime || {}; const b = old.anime || {};
-    const moved = (k) => a[k] !== b[k];
-    const items = new Map(state.items);
-    if (LISTS.some(moved) || moved('notinteresting')) {
-      merge((await authed('/sync/all-items/anime', { params: { ...FULL, date_from: old.all } }))?.anime || [], items);
-    }
-    if (moved('rated_at')) {
-      const r = await authed('/sync/ratings/anime', { params: { date_from: old.all } });
-      for (const row of r?.anime || []) {
-        const it = items.get((row.show || row.anime).ids.simkl);
-        if (it) items.set(it.id, { ...it, rating: row.user_rating ?? null });
-      }
-    }
-    if (moved('removed_from_list')) {
-      const r = await authed('/sync/all-items/anime', { params: { extended: 'simkl_ids_only' } });
-      const ids = new Set((r?.anime || []).map((row) => (row.show || row.anime).ids.simkl));
-      for (const id of items.keys()) if (!ids.has(id)) items.delete(id);
-    }
-    state.items = items;
+  // One catalog after the other: Simkl asks apps not to fetch them in parallel.
+  for (const [kind, source] of Object.entries(SOURCES)) {
+    if (!old) {
+      const rows = await fullLibrary(source);
+      const items = new Map([...state.items].filter(([, i]) => i.kind !== kind));
+      for (const row of rows) { const it = normalize(row, kind); items.set(it.key, it); }
+      commit(items);
+    } else if (now.all !== old.all) await delta(kind, source, now[source.activity] || {}, old[source.activity] || {}, old.all);
   }
+  if (!old) state.fullAt = Date.now();
   state.snapshot = now;
   state.syncedAt = Date.now();
-  // Keep taps made while the download was running.
-  for (const op of state.outbox) applyLocal(op);
   await save();
+}
+
+async function delta(kind, { path, params }, a, b, since) {
+  const moved = (k) => a[k] !== b[k];
+  const rows = (r) => r?.[path] || [];
+  const fresh = LISTS.some(moved) || moved('notinteresting')
+    ? rows(await authed(`/sync/all-items/${path}`, { params: { ...params, date_from: since } })) : [];
+  const rated = moved('rated_at') ? rows(await authed(`/sync/ratings/${path}`, { params: { date_from: since } })) : [];
+  const left = moved('removed_from_list')
+    ? new Set(rows(await authed(`/sync/all-items/${path}`, { params: { extended: 'simkl_ids_only' } })).map((r) => itemKey(kind, rowId(r)))) : null;
+  if (!fresh.length && !rated.length && !left) return;
+  const items = new Map(state.items);
+  for (const row of fresh) { const it = normalize(row, kind); items.set(it.key, it); }
+  for (const row of rated) {
+    const it = items.get(itemKey(kind, rowId(row)));
+    if (it) items.set(it.key, { ...it, rating: row.user_rating ?? null });
+  }
+  if (left) for (const it of state.items.values()) if (it.kind === kind && !left.has(it.key)) items.delete(it.key);
+  commit(items);
 }
 
 let running = null;
@@ -129,8 +142,8 @@ export function sync({ full = false } = {}) {
    nothing is lost when offline. ---------- */
 
 function applyLocal(op) {
-  const item = state.items.get(op.id) || op.item;
-  if (item) state.items.set(op.id, applyOp(item, op));
+  const item = state.items.get(op.key) || op.item;
+  if (item) state.items.set(op.key, applyOp(item, op));
 }
 
 let timer;
@@ -147,19 +160,26 @@ export function change(op) {
 }
 
 function toRequest(op) {
-  if (op.kind === 'status') return ['/sync/add-to-list', { anime: [{ to: op.to, ids: { simkl: op.id } }] }];
-  const ids = { simkl: op.id };
-  if (op.kind === 'rate') {
-    return op.rating ? ['/sync/ratings', { shows: [{ rating: op.rating, ids }] }] : ['/sync/ratings/remove', { shows: [{ ids }] }];
+  const [kind, id] = op.key.split(':');
+  const ids = { simkl: Number(id) };
+  const list = kind === 'movie' ? 'movies' : 'shows';
+  const send = (path, item) => [path, { [list]: [{ ids, ...item }] }];
+
+  if (op.kind === 'status') return ['/sync/add-to-list', { [kind === 'anime' ? 'anime' : list]: [{ to: op.to, ids }] }];
+  if (op.kind === 'rate') return op.rating ? send('/sync/ratings', { rating: op.rating }) : send('/sync/ratings/remove');
+  if (kind === 'movie') {
+    const when = op.when && { watched_at: op.when };
+    return op.kind === 'date' ? send('/sync/history/edit-dates', when) : send('/sync/history', { status: 'completed', ...when });
   }
-  const dated = (number) => (op.when ? { number, watched_at: op.when } : { number });
-  const seasons = [];
-  const normal = op.eps.filter((k) => k[0] !== 's'); const specials = op.eps.filter((k) => k[0] === 's');
-  if (normal.length) seasons.push({ number: 1, episodes: normal.map((k) => dated(Number(k))) });
-  if (specials.length) seasons.push({ number: 0, episodes: specials.map((k) => dated(Number(k.slice(1)))) });
-  if (op.kind === 'date') return ['/sync/history/edit-dates', { shows: [{ ids, seasons }] }];
-  if (op.kind === 'complete') return ['/sync/history', { shows: [{ ids, status: 'completed', ...(op.when && { watched_at: op.when }), seasons }] }];
-  return [op.kind === 'watch' ? '/sync/history' : '/sync/history/remove', { shows: [{ ids, seasons }] }];
+  const seasons = new Map();
+  for (const { season, number } of op.eps.map(parseKey)) {
+    if (!seasons.has(season)) seasons.set(season, { number: season, episodes: [] });
+    seasons.get(season).episodes.push({ number, ...(op.when && { watched_at: op.when }) });
+  }
+  const body = { seasons: [...seasons.values()] };
+  if (op.kind === 'date') return send('/sync/history/edit-dates', body);
+  if (op.kind === 'complete') return send('/sync/history', { status: 'completed', ...(op.when && { watched_at: op.when }), ...body });
+  return send(op.kind === 'watch' ? '/sync/history' : '/sync/history/remove', body);
 }
 
 let flushing = null;
@@ -169,7 +189,7 @@ function flush() {
       // Join neighbouring changes of the same kind to the same title.
       const op = { ...state.outbox[0] };
       let n = 1;
-      while (['watch', 'unwatch'].includes(op.kind) && state.outbox[n]?.kind === op.kind && state.outbox[n].id === op.id) {
+      while (['watch', 'unwatch'].includes(op.kind) && state.outbox[n]?.kind === op.kind && state.outbox[n].key === op.key) {
         op.eps = [...new Set([...op.eps, ...state.outbox[n].eps])]; n++;
       }
       let rejected = null;
@@ -178,8 +198,8 @@ function flush() {
         const missing = res?.not_found || {};
         if (res?.errors?.length || Object.values(missing).some((v) => v?.length)) rejected = new ApiError('Simkl didn’t accept that change, so it wasn’t saved.', 0, 'not_found');
         const status = res?.added?.statuses?.[0]?.response?.status;
-        const item = state.items.get(op.id);
-        if (typeof status === 'string' && item && state.outbox.length === n) state.items.set(op.id, { ...item, status });
+        const item = state.items.get(op.key);
+        if (typeof status === 'string' && item && state.outbox.length === n) state.items.set(op.key, { ...item, status });
       } catch (e) {
         if (!(e.status >= 400 && e.status < 500) || [401, 403, 408, 429].includes(e.status)) throw e;
         rejected = e;
@@ -196,13 +216,13 @@ function flush() {
 }
 
 /** Episode totals grow as shows air without Simkl flagging the change, so correct them when seen. */
-export function updateTotals(id, list) {
-  const it = state.items.get(id);
+export function updateTotals(key, list) {
+  const it = state.items.get(key);
   const eps = list.filter((e) => e.type !== 'special' && e.season !== 0);
   if (!it || !eps.length) return;
   const total = Math.max(it.total, eps.length);
   const notAired = total - eps.filter((e) => e.aired).length;
-  if (total === it.total && notAired === it.notAired) return;
-  state.items.set(id, { ...it, total, notAired });
+  if (total === it.total && notAired === it.notAired && !it.countOnly) return;
+  state.items.set(key, { ...fillFromList(it, list), total, notAired });
   save().catch(() => {});
 }
