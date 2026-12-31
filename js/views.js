@@ -320,11 +320,24 @@ function controls(base, item, detail, list) {
   return h('div', { class: 'controls' },
     h('label', { class: 'select' }, h('span', {}, 'My status'), h('select', { onchange: (e) => {
       const to = e.target.value;
-      if (to === 'completed') finish(item, { list }); else setStatus(to);
-      e.target.value = state.items.get(item.key).status; // stays put if you cancelled
-    } }, options.map(([k, v]) => h('option', { value: k, selected: k === item.status }, v)))),
+      if (to === 'remove') remove(item);
+      else if (to === 'completed') finish(item, { list });
+      else setStatus(to);
+      const now = state.items.get(item.key);
+      if (now) e.target.value = now.status; // stays put if you cancelled
+    } }, options.map(([k, v]) => h('option', { value: k, selected: k === item.status }, v)),
+    h('option', { value: 'remove' }, 'Remove from library'))),
     left > 0 && h('button', { onclick: () => finish(item, { list }) }, icon('check'), `Mark ${plural(left, 'remaining episode')} watched`),
     film, rating(item));
+}
+
+/** Clears a title completely, for example after a wrong tap in another app. */
+function remove(item) {
+  const seen = watchedCount(item);
+  const lost = [seen > 0 && (isMovie(item) ? 'its watch date' : `${plural(seen, 'watched episode')}`), item.rating && `your ${item.rating}/10 rating`].filter(Boolean).join(' and ');
+  if (!confirm(`Remove “${item.title}” from your Simkl library?${lost ? ` This also deletes ${lost}.` : ''} It can’t be undone.`)) return;
+  change({ kind: 'remove', key: item.key });
+  toast('Removed from your library.');
 }
 
 /** One tap marks a film as watched today; pick another day first if it was earlier. */

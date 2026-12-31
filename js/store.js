@@ -142,6 +142,7 @@ export function sync({ full = false } = {}) {
    nothing is lost when offline. ---------- */
 
 function applyLocal(op) {
+  if (op.kind === 'remove') { state.items.delete(op.key); return; }
   const item = state.items.get(op.key) || op.item;
   if (item) state.items.set(op.key, applyOp(item, op));
 }
@@ -166,6 +167,7 @@ function toRequest(op) {
   const send = (path, item) => [path, { [list]: [{ ids, ...item }] }];
 
   if (op.kind === 'status') return ['/sync/add-to-list', { [kind === 'anime' ? 'anime' : list]: [{ to: op.to, ids }] }];
+  if (op.kind === 'remove') return send('/sync/history/remove'); // no episodes listed: clears the whole title
   if (op.kind === 'rate') return op.rating ? send('/sync/ratings', { rating: op.rating }) : send('/sync/ratings/remove');
   if (kind === 'movie') {
     const when = op.when && { watched_at: op.when };
