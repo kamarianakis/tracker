@@ -200,14 +200,32 @@ function seasonBar(items, labels) {
   })));
 }
 
+/** Simkl's average rating, drawn on the poster. */
+const score = (n) => (n > 0 ? h('span', { class: 'score', title: 'Average rating on Simkl' }, h('span', { class: 'sr' }, 'Simkl rating '), icon('star'), n.toFixed(1)) : null);
+const withScore = (box, n) => { const s = score(n); if (s) box.append(s); return box; };
+
+/** Suggestions come without a rating, so look it up once the poster is on screen. */
+const waiting = []; let looking = 0;
+function lookUp() {
+  while (looking < 3 && waiting.length) {
+    const { box, kind, id } = waiting.shift();
+    looking++;
+    api.details(kind, id).then((d) => withScore(box, d.ratings?.simkl?.rating), () => {}).finally(() => { looking--; lookUp(); });
+  }
+}
+const onScreen = new IntersectionObserver((entries) => {
+  for (const e of entries) if (e.isIntersecting) { onScreen.unobserve(e.target); waiting.push({ box: e.target, ...e.target.wanted }); }
+  lookUp();
+}, { rootMargin: '150px' });
+
 function card(g) {
   const series = g.counted.filter((i) => ['tv', 'ona'].includes(i.type));
   const seen = series.filter((i) => i.status === 'completed' || (i.total && watchedCount(i) >= airedCount(i) && airedCount(i) > 0)).length;
   const facts = g.movie ? (g.kind === 'movie' ? String(g.lead.year || '') : 'Movie') : series.length > 1 ? `${seen} of ${series.length} seasons` : `${g.watched} of ${g.total || '?'} episodes`;
   const main = h('a', { class: 'card', href: link(g.kind, entryPoint(g).id) },
-    art(g.poster, { fallback: g.title }),
+    withScore(art(g.poster, { fallback: g.title }), g.items.map((i) => state.scores[i.key]).find(Boolean)),
     h('h3', { class: 'clamp2' }, g.title),
-    h('p', { class: 'muted' }, facts, g.rating ? `${facts ? ' · ' : ''}★ ${g.rating}` : ''),
+    h('p', { class: 'muted' }, facts, g.rating ? `${facts ? ' · ' : ''}You: ${g.rating}/10` : ''),
     g.movie ? null : seasonBar(g.counted, seasonLabels(g.items)),
     h('div', { class: 'chips' }, chip(g.status, STATUSES[g.status]), g.airing !== 'finished' && chip('air', AIRING[g.airing])));
   const early = g.airing === 'upcoming' || g.lead.year > new Date().getFullYear();
@@ -280,7 +298,7 @@ export function titleView(kind, id) {
           h('div', { class: 'chips' },
             item && chip(item.status, STATUSES[item.status]), air && chip(air === 'finished' ? '' : 'air', kind === 'movie' ? `Out ${date(detail.released)}` : AIRING[air]),
             item?.rating && chip('', `★ ${item.rating} from me`),
-            detail?.ratings?.simkl?.rating && chip('', `★ ${detail.ratings.simkl.rating} on Simkl`)))),
+            detail?.ratings?.simkl?.rating && chip('', `★ ${detail.ratings.simkl.rating.toFixed(1)} on Simkl`)))),
       controls(base, item, detail, list),
       detail?.overview && h('details', { class: 'overview' }, h('summary', {}, h('span', { class: 'clamp3' }, detail.overview)),
         detail.genres?.length ? h('p', { class: 'muted' }, detail.genres.join(', ')) : null),
@@ -453,9 +471,14 @@ function related(kind, detail, group) {
   })));
 }
 
-const poster = (kind, r, line, extra) => h('a', { class: 'card', href: link(kind, r.ids.simkl || r.ids.simkl_id) },
-  art(r.poster, { fallback: r.en_title || r.title }), h('h3', { class: 'clamp2' }, r.en_title || r.title),
-  h('p', { class: 'muted' }, line), extra && h('div', { class: 'chips' }, extra));
+function poster(kind, r, line, extra) {
+  const id = r.ids.simkl || r.ids.simkl_id;
+  const box = art(r.poster, { fallback: r.en_title || r.title });
+  const known = r.ratings?.simkl?.rating || state.scores[itemKey(kind, id)];
+  if (known) withScore(box, known); else { box.wanted = { kind, id }; onScreen.observe(box); }
+  return h('a', { class: 'card', href: link(kind, id) }, box, h('h3', { class: 'clamp2' }, r.en_title || r.title),
+    h('p', { class: 'muted' }, line), extra && h('div', { class: 'chips' }, extra));
+}
 
 /* ---------- Discover ---------- */
 

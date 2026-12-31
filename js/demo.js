@@ -107,6 +107,10 @@ export async function mock(path, { body }) {
   if (path === '/sync/all-items/shows') return { shows: tvRows() };
   if (path === '/sync/all-items/movies') return { movies: filmRows() };
   if (path.startsWith('/sync/all-items')) return { anime: rows() };
+  if (path.startsWith('/ratings/')) {
+    const list = { '/ratings/anime': all, '/ratings/tv': tvs, '/ratings/movies': films }[path];
+    return list.map((t, i) => ({ id: t.id, simkl: { rating: 7.1 + (i % 9) / 4, votes: 100 } }));
+  }
   if (body) return { added: {}, not_found: {} };
   if (path === '/trending/tv' || path === '/trending/movie') return (path.endsWith('tv') ? tvs : films).map((t) => ({ ...card(t), ids: { simkl_id: t.id }, genres: ['Drama'] }));
   if (path.startsWith('/tv/') || path.startsWith('/movies/')) return other(path);

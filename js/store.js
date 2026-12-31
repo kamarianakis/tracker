@@ -9,10 +9,13 @@ const SOURCES = {
   tv: { path: 'shows', activity: 'tv_shows', params: EPISODES },
   movie: { path: 'movies', activity: 'movies', params: { language: 'en' } },
 };
+const SCORES = { anime: 'anime', tv: 'tv', movie: 'movies' };
 const LISTS = ['watching', 'plantowatch', 'hold', 'completed', 'dropped'];
 
 export const state = {
   items: new Map(), snapshot: null, syncedAt: 0, fullAt: 0, outbox: [], syncing: false, error: null, ready: false,
+  scores: {}, // Simkl's average ratings by item key, null when it has none
+  scoresAt: {},
 };
 /** Choices for this device only. */
 export const prefs = { ignoreSpecials: true, tab: 'anime', discover: 'anime', ...JSON.parse(localStorage.getItem('prefs') || '{}') };
@@ -39,6 +42,8 @@ export async function load() {
     state.snapshot = saved.snapshot; state.syncedAt = saved.syncedAt; state.fullAt = saved.fullAt || 0;
   }
   state.outbox = ((await db.get('outbox').catch(() => null)) || []).map((op) => ({ ...op, key: op.key || itemKey('anime', op.id) }));
+  const kept = await db.get('scores').catch(() => null);
+  if (kept) Object.assign(state, { scores: kept.scores, scoresAt: kept.at });
   state.ready = true;
 }
 
@@ -46,7 +51,7 @@ const save = () => db.set('library', { version: 2, items: allItems(), snapshot: 
 const saveOutbox = () => db.set('outbox', state.outbox);
 
 export async function reset() {
-  Object.assign(state, { items: new Map(), snapshot: null, syncedAt: 0, fullAt: 0, outbox: [], error: null });
+  Object.assign(state, { items: new Map(), snapshot: null, syncedAt: 0, fullAt: 0, outbox: [], error: null, scores: {}, scoresAt: {} });
   await db.clear();
   changed();
 }
@@ -116,6 +121,22 @@ async function delta(kind, { path, params }, a, b, since) {
   commit(items);
 }
 
+/** Simkl's average rating for everything in the library: once a day, or when a title has none yet. */
+async function pullScores() {
+  for (const [kind, type] of Object.entries(SCORES)) {
+    const items = allItems(kind);
+    const fresh = Date.now() - (state.scoresAt[kind] || 0) < 86400e3;
+    if (!items.length || (fresh && items.every((i) => i.key in state.scores))) continue;
+    const rows = await authed(`/ratings/${type}`, { params: { user_watchlist: '1', fields: 'simkl' } });
+    const scores = { ...state.scores };
+    for (const i of items) scores[i.key] = null;
+    for (const r of rows || []) scores[itemKey(kind, r.id)] = r.simkl?.rating || null;
+    Object.assign(state, { scores, scoresAt: { ...state.scoresAt, [kind]: Date.now() } });
+    await db.set('scores', { scores, at: state.scoresAt }).catch(() => {});
+    changed();
+  }
+}
+
 let running = null;
 /** Sends waiting changes, then fetches what's new. Safe to call at any time. */
 export function sync({ full = false } = {}) {
@@ -127,6 +148,7 @@ export function sync({ full = false } = {}) {
       if (full || Date.now() - state.fullAt > 7 * 86400e3) state.snapshot = null;
       await pull();
       await flush();
+      await pullScores().catch(() => {}); // nice to have: the library is fine without them
     } catch (e) {
       state.error = e;
       if (!(e instanceof ApiError)) console.error(e);

@@ -35,7 +35,11 @@ const IMG = 'https://wsrv.nl/?url=https://simkl.in';
 /** An image with a readable stand-in for titles or episodes that have no artwork. */
 export function art(path, { kind = 'posters', size = '_m', fallback = '', cls = '', eager = false } = {}) {
   const box = h('div', { class: `art ${cls}` });
-  const stand = () => kind === 'fanart' ? box.remove() : box.replaceChildren(h('span', { class: 'art-text', 'aria-hidden': 'true' }, fallback));
+  const stand = () => {
+    if (kind === 'fanart') { box.remove(); return; }
+    box.querySelector('img')?.remove(); // leave the rating badge in place
+    box.prepend(h('span', { class: 'art-text', 'aria-hidden': 'true' }, fallback));
+  };
   if (!path) stand();
   else {
     box.append(h('img', {

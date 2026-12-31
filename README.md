@@ -6,6 +6,7 @@ A web app for your anime, TV series and movies on Simkl. It installs on iPhone a
 - **Episodes**: picture, title, date and summary for each one. Tap the circle to mark it watched; the change goes to Simkl.
 - **Movies**: mark one watched today straight from the library, or open it to pick the day you saw it or correct the date.
 - **Remove from library**: in the My status menu, clears a title's status, history and rating on Simkl.
+- **Simkl ratings**: the average rating is shown on every poster, refreshed daily.
 - **Ratings**: give each season or movie 1 to 10 stars. Tap the same star again to remove the rating.
 - **Specials**: left out of whole-show marking and progress by default. Change it in Settings.
 - **Esc** goes back to the list you were in from any page.

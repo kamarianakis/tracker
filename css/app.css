@@ -83,6 +83,8 @@ select, .panel input, .signin input, textarea { min-height: 44px; padding: 8px 1
 .card { display: grid; align-content: start; gap: 6px; text-decoration: none; min-width: 0; }
 .cardbox { position: relative; min-width: 0; } .cardbox .tick { position: absolute; top: 8px; right: 8px; background: var(--panel); color: var(--text); box-shadow: none; } .cardbox .tick .icon { opacity: 1; }
 .card .art { margin-bottom: 2px; }
+.score { position: absolute; left: 8px; bottom: 8px; display: flex; align-items: center; gap: 4px; padding: 3px 8px 3px 6px; border-radius: 8px; background: rgb(14 15 32 / .86); color: #fff; font-size: .85rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.score .icon { width: 14px; height: 14px; fill: #ffcf5a; stroke: #ffcf5a; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { font-size: .75rem; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: var(--raise); }
 .chip.watching { color: var(--watching); } .chip.completed { color: var(--completed); } .chip.hold { color: var(--hold); }
