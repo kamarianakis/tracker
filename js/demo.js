@@ -3,6 +3,7 @@
 
 // [id, title, year, type, poster, fanart, total, notAired, watched, status, rating, tvdb, seasons, studio]
 const TITLES = [
+  [38688, 'Attack on Titan OAD', 2013, 'ova', null, null, 8, 0, 0, 'plantowatch', null, '267440', [], 'Wit Studio'],
   [39687, 'Attack on Titan', 2013, 'tv', '23/23563e7856a42e5', '23/23575f8af8a01be', 25, 0, 25, 'completed', 9, '267440', [1], 'Wit Studio'],
   [439744, 'Attack on Titan Season 2', 2017, 'tv', null, null, 12, 0, 12, 'completed', 9, '267440', [2], 'Wit Studio'],
   [694485, 'Attack on Titan Season 3', 2018, 'tv', null, null, 12, 0, 5, 'watching', null, '267440', [3], 'Wit Studio'],
@@ -41,7 +42,8 @@ const rows = () => all.filter((t) => t.status).map((t, n) => ({
   seasons: [{ number: 1, episodes: Array.from({ length: t.seen }, (_, i) => ({ number: i + 1, watched_at: day(n * 3 + (t.seen - i)) })) }],
 }));
 
-const episodeList = (t) => Array.from({ length: t.total }, (_, i) => {
+const episodeList = (t) => [...regularEpisodes(t), ...(t.id === 694485 ? [{ title: 'Behind the scenes', season: 0, episode: 1, type: 'special', aired: true, img: null, date: day(900) }] : [])];
+const regularEpisodes = (t) => Array.from({ length: t.total }, (_, i) => {
   const n = i + 1; const key = `${t.id}:${n}`; const start = OP_STARTS.findLastIndex((s) => s <= n);
   return {
     title: NAMES[key] || `Episode ${n}`, episode: n, type: 'episode', aired: n <= t.total - t.notAired, img: STILLS[key] || null,

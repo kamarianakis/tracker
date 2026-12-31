@@ -83,6 +83,16 @@ export function applyOp(item, op) {
   } else if (op.kind === 'unwatch') {
     for (const k of op.eps) delete it.watched[k];
     if (it.status === 'completed' && op.eps.some((k) => k[0] !== 's')) it.status = 'watching';
+  } else if (op.kind === 'complete') {
+    for (const k of op.eps) it.watched[k] ??= op.when || now;
+    it.lastWatchedAt = op.when || now;
+    // Simkl keeps a show that is still airing under "watching".
+    it.status = isMovie(it) || it.notAired === 0 ? 'completed' : 'watching';
+  } else if (op.kind === 'date') {
+    for (const k of op.eps) it.watched[k] = op.when;
+    it.lastWatchedAt = op.when;
+  } else if (op.kind === 'rate') {
+    it.rating = op.rating;
   } else if (op.kind === 'status') {
     it.status = op.to;
     if (op.to === 'completed') { fillWatched(it, airedCount(it), now); it.lastWatchedAt = now; }
@@ -91,11 +101,19 @@ export function applyOp(item, op) {
   return it;
 }
 
+/** Episodes still to mark when finishing a whole title. Works without the episode list too. */
+export function unwatchedKeys(item, list, { specials = false } = {}) {
+  const keys = list?.length
+    ? list.filter((e) => e.aired).map(epKey).filter((k) => specials || k[0] !== 's')
+    : Array.from({ length: isMovie(item) ? Math.max(1, item.total) : airedCount(item) }, (_, i) => String(i + 1));
+  return keys.filter((k) => !(k in item.watched));
+}
+
 /* ---------- Franchises: Simkl stores every season as its own title. Seasons that
    share a TVDB or TMDB show are put back together. Movies stay separate because
    their IDs come from a different number range and could collide. ---------- */
 
-export function groupItems(items) {
+export function groupItems(items, { ignoreSpecials = false } = {}) {
   const parent = new Map();
   const find = (k) => { while (parent.get(k) !== k) k = parent.get(k); return k; };
   const add = (k) => { if (!parent.has(k)) parent.set(k, k); return k; };
@@ -113,30 +131,35 @@ export function groupItems(items) {
     if (!groups.has(root)) groups.set(root, []);
     groups.get(root).push(it);
   }
-  return [...groups.values()].map(makeGroup);
+  return [...groups.values()].map((g) => makeGroup(g, ignoreSpecials));
 }
 
 const TYPE_ORDER = { tv: 0, ona: 0, special: 1, ova: 2, movie: 3 };
 const mainSeason = (it) => it.seasons.find((n) => n > 0) ?? 999;
 
-function makeGroup(list) {
+const isExtra = (it) => it.type === 'special' || it.type === 'ova';
+
+function makeGroup(list, ignoreSpecials) {
   const items = [...list].sort((a, b) =>
     (TYPE_ORDER[a.type] ?? 2) - (TYPE_ORDER[b.type] ?? 2)
     || mainSeason(a) - mainSeason(b) || (a.year || 9999) - (b.year || 9999) || a.id - b.id);
   const lead = items[0];
-  const has = (s) => items.some((i) => i.status === s);
+  // Status and progress can leave out specials and OVAs, unless that's all there is.
+  const main = items.filter((i) => !isExtra(i));
+  const counted = ignoreSpecials && main.length ? main : items;
+  const has = (s) => counted.some((i) => i.status === s);
   const status = ['watching', 'hold'].find(has)
     // Finished one season with the next still waiting: that is a plan, not "completed".
-    || (has('plantowatch') ? 'plantowatch' : has('completed') && !(has('dropped') && items.at(-1).status === 'dropped') ? 'completed' : 'dropped');
-  const air = items.map(airing);
+    || (has('plantowatch') ? 'plantowatch' : has('completed') && !(has('dropped') && counted.at(-1).status === 'dropped') ? 'completed' : 'dropped');
+  const air = counted.map(airing);
   return {
-    id: lead.id, items, lead, status,
+    id: lead.id, items, counted, lead, status,
     title: items.length > 1 ? baseTitle(lead.title) : lead.title,
     poster: lead.poster || items.find((i) => i.poster)?.poster || null,
     movie: items.every(isMovie),
     airing: air.includes('ongoing') ? 'ongoing' : air.every((a) => a === 'upcoming') ? 'upcoming' : 'finished',
-    watched: items.reduce((n, i) => n + watchedCount(i), 0),
-    total: items.reduce((n, i) => n + Math.max(i.total, watchedCount(i)), 0),
+    watched: counted.reduce((n, i) => n + watchedCount(i), 0),
+    total: counted.reduce((n, i) => n + Math.max(i.total, watchedCount(i)), 0),
     rating: Math.max(0, ...items.map((i) => i.rating || 0)) || null,
     lastWatchedAt: items.map((i) => i.lastWatchedAt || '').sort().at(-1),
     addedAt: items.map((i) => i.addedAt || '').sort().at(-1),

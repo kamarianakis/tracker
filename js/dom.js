@@ -15,6 +15,7 @@ export function h(tag, props = {}, ...children) {
 const PATHS = {
   library: 'M4 5h4v14H4zM10 5h4v14h-4zM16.5 5.6l3.6-.9 2.4 13.5-3.6.9z',
   discover: 'M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2z',
+  star: 'M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z',
   settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5',
   back: 'M15 5l-7 7 7 7', check: 'M5 12.5l4.5 4.5L19 7.5', sync: 'M20 11a8 8 0 0 0-14.3-4L4 9M4 4v5h5M4 13a8 8 0 0 0 14.3 4L20 15M20 20v-5h-5',
   plus: 'M12 5v14M5 12h14', search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16 16l4.5 4.5',
@@ -57,4 +58,12 @@ export const date = (iso) => {
   const d = new Date(iso);
   return iso && !Number.isNaN(d.getTime()) ? d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '';
 };
+/** "2026-12-31" in local time, the format date fields use. Simkl stores 1970 for "a long time ago". */
+export function dayValue(iso) {
+  const d = new Date(iso);
+  return iso && d.getFullYear() > 1970 ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` : '';
+}
+/** Today means right now; any other day is saved as midday, so time zones can't shift it. */
+export const dayToIso = (day) => (day === dayValue(Date.now()) ? new Date() : new Date(`${day}T12:00:00`)).toISOString();
+
 export const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;

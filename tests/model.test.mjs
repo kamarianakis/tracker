@@ -71,3 +71,27 @@ test('Claude prompt carries ratings, drops and preferences', () => {
   assert.match(p, /Dropped[^\n]*\n- Show 1 \(2020\): I rated it 3\/10, 2 of 12 episodes watched/);
   assert.match(p, /movies only/); assert.match(p, /cosy/);
 });
+test('finishing a title skips specials and unaired episodes unless asked', () => {
+  const it = m.normalize(row(1, { seasons: eps(1), total_episodes_count: 3, not_aired_episodes_count: 1 }));
+  const list = [1, 2, 3].map((episode) => ({ episode, type: 'episode', aired: episode < 3 })).concat({ episode: 1, season: 0, type: 'special', aired: true });
+  assert.deepEqual(m.unwatchedKeys(it, list), ['2']);
+  assert.deepEqual(m.unwatchedKeys(it, list, { specials: true }), ['2', 's1']);
+  assert.deepEqual(m.unwatchedKeys(it, null), ['2']);
+  assert.equal(m.applyOp(it, { kind: 'complete', eps: ['2'] }).status, 'watching');
+});
+test('a movie is marked on the chosen day, re-dated and rated', () => {
+  const film = m.normalize(row(1, { anime_type: 'movie', status: 'plantowatch', total_episodes_count: 1 }));
+  const seen = m.applyOp(film, { kind: 'complete', eps: m.unwatchedKeys(film, null), when: '2024-05-01T12:00:00Z' });
+  assert.deepEqual([seen.status, seen.watched, seen.lastWatchedAt], ['completed', { 1: '2024-05-01T12:00:00Z' }, '2024-05-01T12:00:00Z']);
+  assert.equal(m.applyOp(seen, { kind: 'date', eps: ['1'], when: '2023-01-01T12:00:00Z' }).watched[1], '2023-01-01T12:00:00Z');
+  const rated = m.applyOp(seen, { kind: 'rate', rating: 8 });
+  assert.deepEqual([rated.rating, rated.status, m.applyOp(rated, { kind: 'rate', rating: null }).rating], [8, 'completed', null]);
+});
+test('ignoring specials keeps an unwatched OVA from holding a show back', () => {
+  const list = [row(1, { status: 'completed', watched_episodes_count: 12, show: { title: 'A', ids: { simkl: 1, tvdb: '9' } } }),
+    row(2, { status: 'plantowatch', anime_type: 'ova', show: { title: 'A OVA', ids: { simkl: 2, tvdb: '9' } } })].map(m.normalize);
+  const [on] = m.groupItems(list, { ignoreSpecials: true }); const [off] = m.groupItems(list);
+  assert.deepEqual([on.status, on.total, on.items.length], ['completed', 12, 2]);
+  assert.deepEqual([off.status, off.total], ['plantowatch', 24]);
+  assert.equal(m.groupItems([list[1]], { ignoreSpecials: true })[0].total, 12);
+});

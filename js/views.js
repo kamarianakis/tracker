@@ -1,19 +1,19 @@
 import { CONFIG } from './config.js';
 import * as api from './api.js';
 import * as db from './db.js';
-import { art, date, h, icon, plural, toast } from './dom.js';
+import { art, date, dayToIso, dayValue, h, icon, plural, toast } from './dom.js';
 import {
   AIRING, STATUSES, airedCount, airing, claudePrompt, epKey, formatName, freshTrending, fromCatalog,
-  groupItems, isMovie, nextEpisode, pickSeeds, rankRecommendations, seasonLabels, splitSeasons, watchedCount,
+  groupItems, isMovie, nextEpisode, pickSeeds, rankRecommendations, seasonLabels, splitSeasons, unwatchedKeys, watchedCount,
 } from './model.js';
-import { allItems, change, reset, state, sync, updateTotals } from './store.js';
+import { allItems, change, prefs, reset, setPref, state, sync, updateTotals } from './store.js';
 
 const simklUrl = (x) => `https://simkl.com/anime/${x.ids?.simkl || x.ids?.simkl_id || x.id}/${x.ids?.slug || x.slug || ''}`;
 const external = (href, props, ...kids) => h('a', { href, target: '_blank', rel: 'noopener noreferrer', ...props }, ...kids);
 const chip = (kind, text) => h('span', { class: `chip ${kind}` }, text);
 const pct = (a, b) => `${b ? Math.min(100, (a / b) * 100) : 0}%`;
 
-const groups = () => groupItems(allItems());
+const groups = () => groupItems(allItems(), prefs);
 
 function banner() {
   if (db.demo) {
@@ -103,6 +103,11 @@ function signIn() {
 /* ---------- Library ---------- */
 
 const filters = { status: 'all', format: 'all', text: '', sort: 'recent' };
+export function clearFilters() {
+  const active = filters.status !== 'all' || filters.format !== 'all' || filters.text;
+  Object.assign(filters, { status: 'all', format: 'all', text: '' });
+  return !!active;
+}
 const SORTS = {
   recent: ['Last watched', (a, b) => (b.lastWatchedAt || b.addedAt).localeCompare(a.lastWatchedAt || a.addedAt)],
   title: ['Title', (a, b) => a.title.localeCompare(b.title)],
@@ -125,7 +130,7 @@ export function libraryView() {
   }
   const grid = h('div', { class: 'grid' });
   const statusBar = h('div', { class: 'pills', role: 'group', 'aria-label': 'My status' });
-  const matches = (g, status) => (status === 'all' || g.status === status || g.items.some((i) => i.status === status))
+  const matches = (g, status) => (status === 'all' || g.status === status || g.counted.some((i) => i.status === status))
     && (filters.format === 'all' || (filters.format === 'movie') === g.movie)
     && (!filters.text || [g.title, ...g.items.map((i) => i.title)].some((t) => t.toLowerCase().includes(filters.text.toLowerCase())));
 
@@ -178,19 +183,34 @@ function seasonBar(items, labels) {
 }
 
 function card(g) {
-  const series = g.items.filter((i) => ['tv', 'ona'].includes(i.type));
+  const series = g.counted.filter((i) => ['tv', 'ona'].includes(i.type));
   const seen = series.filter((i) => i.status === 'completed' || (i.total && watchedCount(i) >= airedCount(i) && airedCount(i) > 0)).length;
   const facts = g.movie ? 'Movie' : series.length > 1 ? `${seen} of ${series.length} seasons` : `${g.watched} of ${g.total || '?'} episodes`;
-  return h('a', { class: 'card', href: `#/title/${entryPoint(g).id}` },
+  const link = h('a', { class: 'card', href: `#/title/${entryPoint(g).id}` },
     art(g.poster, { fallback: g.title }),
     h('h3', { class: 'clamp2' }, g.title),
     h('p', { class: 'muted' }, facts, g.rating ? ` · ★ ${g.rating}` : ''),
-    g.movie ? null : seasonBar(g.items, seasonLabels(g.items)),
+    g.movie ? null : seasonBar(g.counted, seasonLabels(g.items)),
     h('div', { class: 'chips' }, chip(g.status, STATUSES[g.status]), g.airing !== 'finished' && chip('air', AIRING[g.airing])));
+  if (!g.movie || g.status === 'completed' || g.airing === 'upcoming' || !api.canWrite()) return link;
+  return h('div', { class: 'cardbox' }, link, h('button', {
+    class: 'tick', title: 'Mark watched today', 'aria-label': `Mark ${g.title} watched today`, onclick: () => finish(g.lead),
+  }, icon('check')));
+}
+
+/** Marks everything that's left of a title, with an undo that restores the old status. */
+function finish(item, { list, when, isNew } = {}) {
+  const eps = unwatchedKeys(item, list, { specials: !prefs.ignoreSpecials && !isMovie(item) });
+  if (!eps.length) { change({ kind: 'status', id: item.id, to: 'completed' }); return; }
+  if (eps.length > 30 && !confirm(`This marks ${eps.length} episodes as watched on Simkl. Continue?`)) return;
+  change({ kind: 'complete', id: item.id, eps, when, ...(isNew && { item }) });
+  toast(isMovie(item) ? `Marked watched${when ? ` on ${date(when)}` : ''}.` : `${plural(eps.length, 'episode')} marked watched.`, isNew ? null : {
+    label: 'Undo', run: () => { change({ kind: 'unwatch', id: item.id, eps }); change({ kind: 'status', id: item.id, to: item.status }); },
+  });
 }
 
 /** The season to open first: the one being watched, else the first unfinished, else the latest. */
-const entryPoint = (g) => g.items.find((i) => i.status === 'watching') || g.items.find((i) => i.status !== 'completed') || g.lead;
+const entryPoint = (g) => g.counted.find((i) => i.status === 'watching') || g.counted.find((i) => i.status !== 'completed') || g.lead;
 
 /* ---------- One title ---------- */
 
@@ -236,7 +256,7 @@ export function titleView(id) {
             item && chip(item.status, STATUSES[item.status]), air && chip(air === 'finished' ? '' : 'air', AIRING[air]),
             item?.rating && chip('', `★ ${item.rating} from me`),
             detail?.ratings?.simkl?.rating && chip('', `★ ${detail.ratings.simkl.rating} on Simkl`)))),
-      controls(base, item, detail),
+      controls(base, item, detail, list),
       detail?.overview && h('details', { class: 'overview' }, h('summary', {}, h('span', { class: 'clamp3' }, detail.overview)),
         detail.genres?.length ? h('p', { class: 'muted' }, detail.genres.join(', ')) : null),
       many && h('section', {}, h('h2', {}, 'Seasons'), h('div', { class: 'seasons' }, group.items.map((i) => seasonCard(i, labels.get(i.id), i.id === id)))),
@@ -247,31 +267,69 @@ export function titleView(id) {
   }
 }
 
-const backLink = () => h('button', { class: 'back', 'aria-label': 'Back', onclick: () => (history.length > 1 ? history.back() : (location.hash = '#/')) }, icon('back'));
+const backLink = () => h('button', { class: 'back', 'aria-label': 'Back', title: 'Back (Esc for library)', onclick: () => (history.length > 1 ? history.back() : (location.hash = '#/')) }, icon('back'));
 
 function seasonCard(i, label, current) {
   const count = watchedCount(i);
-  return h('a', { class: `season ${i.status}`, href: `#/title/${i.id}`, 'aria-current': current && 'true' },
+  // Switching season replaces the page, so Back still leads out of the show.
+  const swap = (e) => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey) { e.preventDefault(); location.replace(e.currentTarget.href); } };
+  return h('a', { class: `season ${i.status}`, href: `#/title/${i.id}`, 'aria-current': current && 'true', onclick: swap },
     art(i.poster, { size: '_c', fallback: label }),
     h('div', {}, h('h3', {}, label),
       h('p', { class: 'muted' }, isMovie(i) ? STATUSES[i.status] : `${count} of ${i.total || '?'} watched`),
       h('div', { class: 'segments' }, h('i', { class: i.status, vars: { '--n': 1, '--p': pct(count, i.total) } }))));
 }
 
-function controls(base, item, detail) {
+function controls(base, item, detail, list) {
   if (!api.canWrite()) return null;
   const setStatus = (to) => change({ kind: 'status', id: base.id, to, ...(!item && { item: fromCatalog(detail, to) }) });
+  const upcoming = detail?.status === 'tba' || (item && airing(item) === 'upcoming');
+  const film = isMovie(base) && !upcoming && movieDate(base, item, list);
   if (!item) {
-    return h('div', { class: 'controls' }, h('button', { class: 'primary', onclick: () => { setStatus('plantowatch'); toast('Added to your plan-to-watch list.'); } }, icon('plus'), 'Plan to watch'));
+    return h('div', { class: 'controls' }, film,
+      h('button', { class: film ? '' : 'primary', onclick: () => { setStatus('plantowatch'); toast('Added to your plan-to-watch list.'); } }, icon('plus'), 'Plan to watch'));
   }
   // Simkl has no "watching" or "on hold" for films.
   const options = Object.entries(STATUSES).filter(([k]) => !isMovie(item) || k === item.status || !['watching', 'hold'].includes(k));
+  const left = isMovie(item) || !list ? 0 : unwatchedKeys(item, list, { specials: !prefs.ignoreSpecials }).length;
   return h('div', { class: 'controls' },
     h('label', { class: 'select' }, h('span', {}, 'My status'), h('select', { onchange: (e) => {
-      const before = item.status; const to = e.target.value; const left = airedCount(item) - watchedCount(item);
-      if (to === 'completed' && !isMovie(item) && left > 0 && !confirm(`This marks ${plural(left, 'more episode')} as watched on Simkl. Continue?`)) { e.target.value = before; return; }
-      setStatus(to);
-    } }, options.map(([k, v]) => h('option', { value: k, selected: k === item.status }, v)))));
+      const to = e.target.value;
+      if (to === 'completed') finish(item, { list }); else setStatus(to);
+      e.target.value = state.items.get(item.id).status; // stays put if you cancelled
+    } }, options.map(([k, v]) => h('option', { value: k, selected: k === item.status }, v)))),
+    left > 0 && h('button', { onclick: () => finish(item, { list }) }, icon('check'), `Mark ${plural(left, 'remaining episode')} watched`),
+    film, rating(item));
+}
+
+/** One tap marks a film as watched today; pick another day first if it was earlier. */
+function movieDate(base, item, list) {
+  const done = item?.status === 'completed';
+  const today = dayValue(Date.now());
+  const field = h('input', { type: 'date', max: today, min: '1950-01-01', required: true, value: done ? dayValue(item.lastWatchedAt) : today });
+  return h('form', { class: 'watched-on', onsubmit: (e) => {
+    e.preventDefault();
+    const when = dayToIso(field.value);
+    if (!done) { finish(item || base, { list, when, isNew: !item }); return; }
+    const eps = Object.keys(item.watched).filter((k) => k[0] !== 's');
+    change({ kind: 'date', id: item.id, when, eps });
+    toast(`Watch date changed to ${date(when)}.`);
+  } }, h('label', {}, h('span', {}, 'Watched on'), field),
+  h('button', { class: done ? '' : 'primary' }, done ? 'Save date' : [icon('check'), 'Mark watched']));
+}
+
+function rating(item) {
+  const rate = (n) => {
+    const before = item.rating;
+    change({ kind: 'rate', id: item.id, rating: n });
+    toast(n ? `Rated ${n} out of 10.` : 'Rating removed.', { label: 'Undo', run: () => change({ kind: 'rate', id: item.id, rating: before }) });
+  };
+  return h('div', { class: 'rating', role: 'group', 'aria-label': 'My rating' },
+    h('span', {}, 'My rating ', h('b', {}, item.rating ? `${item.rating}/10` : 'not rated')),
+    h('div', { class: 'stars' }, Array.from({ length: 10 }, (_, i) => i + 1).map((n) => h('button', {
+      class: n <= (item.rating || 0) ? 'on' : '', title: n === item.rating ? 'Remove rating' : `${n}/10`,
+      'aria-label': `Rate ${n} out of 10`, 'aria-pressed': String(n === item.rating), onclick: () => rate(n === item.rating ? null : n),
+    }, icon('star')))));
 }
 
 function episodeSection(base, item, list, error, detail) {
@@ -300,11 +358,11 @@ function episodeSection(base, item, list, error, detail) {
           : h('b', { vars: { '--p': pct(aired.length - left.length, season.eps.length) } })),
         h('p', { class: 'muted' }, `${aired.length - left.length} of ${season.eps.length} watched`,
           season.eps.length > aired.length ? ` · ${season.eps.length - aired.length} not aired yet` : '')),
-      api.canWrite() && left.length > 1 && h('button', { class: 'quiet', onclick: () => {
+      api.canWrite() && left.length > 1 && (seasons.length > 1 || !item) && h('button', { class: 'quiet', onclick: () => {
         const keys = left.map(epKey);
         act('watch', keys);
         toast(`${plural(keys.length, 'episode')} marked watched.`, { label: 'Undo', run: () => change({ kind: 'unwatch', id: base.id, eps: keys }) });
-      } }, `Mark all ${left.length} aired episodes watched`),
+      } }, `Mark ${season.number ? 'this season’s' : 'these'} ${left.length} episodes watched`),
       h('ol', { class: 'episodes' }, season.eps.map((ep) => row(ep, season))),
     ].filter(Boolean));
   }
@@ -437,8 +495,12 @@ export function settingsView() {
           : signIn()),
     items.length ? h('section', { class: 'panel' }, h('h2', {}, 'Your library'),
       h('p', {}, `${plural(items.length, 'title')}, ${plural(episodes, 'episode')} watched.`)) : null,
+    h('section', { class: 'panel' }, h('h2', {}, 'Specials'),
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: prefs.ignoreSpecials, onchange: (e) => setPref('ignoreSpecials', e.target.checked) }), 'Ignore specials and OVAs'),
+      h('p', { class: 'muted' }, 'Marking a whole anime as watched skips its specials, and they don’t count towards a show’s status or progress. You can still mark them one by one.')),
     h('section', { class: 'panel' }, h('h2', {}, 'About'),
       h('p', {}, 'Library, artwork and episode data come from ', external('https://simkl.com', {}, 'Simkl'),
-        '. Your sign-in and library are stored only on this device.')),
+        '. Your sign-in and library are stored only on this device.'),
+      h('p', {}, 'On a keyboard, press Esc to go back to your library.')),
   ].filter(Boolean);
 }

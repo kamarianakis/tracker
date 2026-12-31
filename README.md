@@ -4,6 +4,10 @@ A web app for your Simkl anime library. It installs on iPhone and Mac, works off
 
 - **Library**: seasons that Simkl lists separately are grouped into one show, with a bar per season showing how much you've seen. Filter by status (watching, plan to watch, on hold, completed, dropped) and by series or movie.
 - **Episodes**: picture, title, date and summary for each one. Tap the circle to mark it watched; the change goes to Simkl.
+- **Movies**: mark one watched today straight from the library, or open it to pick the day you saw it or correct the date.
+- **Ratings**: give each season or movie 1 to 10 stars. Tap the same star again to remove the rating.
+- **Specials**: left out of whole-show marking and progress by default. Change it in Settings.
+- **Esc** goes back to the library from any page.
 - **Discover**: picks based on your ratings, what's trending on Simkl, and a ready-made prompt for Claude.
 
 ## 1. Get a Simkl client ID (once)

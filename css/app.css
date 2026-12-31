@@ -81,6 +81,7 @@ select, .panel input, .signin input, textarea { min-height: 44px; padding: 8px 1
 
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(150px, 44%), 1fr)); gap: 20px 14px; }
 .card { display: grid; align-content: start; gap: 6px; text-decoration: none; min-width: 0; }
+.cardbox { position: relative; min-width: 0; } .cardbox .tick { position: absolute; top: 8px; right: 8px; background: var(--panel); color: var(--text); box-shadow: none; } .cardbox .tick .icon { opacity: 1; }
 .card .art { margin-bottom: 2px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { font-size: .75rem; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: var(--raise); }
@@ -117,7 +118,14 @@ select, .panel input, .signin input, textarea { min-height: 44px; padding: 8px 1
 .hero:has(.fanart) + .about { margin-top: -72px; position: relative; }
 .about > div:last-child { min-width: 0; display: grid; gap: 6px; }
 .about h1 { font-size: clamp(1.35rem, 5vw, 2.1rem); overflow-wrap: anywhere; }
-.controls { display: flex; gap: 8px; } .controls .select { display: flex; align-items: center; gap: 12px; font-weight: 600; }
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; } .controls .select { display: flex; align-items: center; gap: 12px; font-weight: 600; }
+input[type=date] { min-height: 44px; padding: 8px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); font-weight: 500; }
+.watched-on { display: flex; flex-wrap: wrap; gap: 8px 12px; } .watched-on label { display: flex; align-items: center; gap: 12px; font-weight: 600; }
+.rating { display: grid; gap: 2px; font-weight: 600; } .rating b { color: var(--muted); font-weight: 500; }
+.stars { display: flex; margin-left: -5px; } .stars button { width: 34px; padding: 0; background: none; border-radius: 8px; color: var(--muted); }
+.stars .on { color: var(--hold); } .stars .on .icon { fill: currentColor; }
+@media (hover: hover) { .stars:has(button:hover) button { color: var(--hold); } .stars button:hover ~ button { color: var(--muted); } }
+.check { display: flex; align-items: center; gap: 12px; min-height: 44px; font-weight: 600; } .panel .check input { width: 22px; height: 22px; min-height: 0; accent-color: var(--completed); }
 summary { cursor: pointer; list-style: none; } summary::-webkit-details-marker { display: none; }
 details[open] > summary [class*="clamp"] { -webkit-line-clamp: none; }
 .overview { max-width: 70ch; } .overview .muted { margin-top: 6px; }

@@ -2,7 +2,7 @@ import { signedIn, setMock } from './api.js';
 import * as db from './db.js';
 import { h, icon } from './dom.js';
 import { load, onChange, state, sync } from './store.js';
-import { discoverView, libraryView, settingsView, titleView, welcomeView } from './views.js';
+import { clearFilters, discoverView, libraryView, settingsView, titleView, welcomeView } from './views.js';
 
 const view = document.getElementById('view');
 const tabs = document.getElementById('tabs');
@@ -49,6 +49,14 @@ onChange(() => {
   setTimeout(() => { queued = false; render(); }); // not an animation frame: those pause in hidden windows
 });
 addEventListener('hashchange', render);
+
+// Esc: leave the field you're typing in, then go to the library, then clear its filters.
+addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (document.activeElement?.matches('input, textarea, select')) { document.activeElement.blur(); return; }
+  if (route()) location.hash = '#/';
+  else if (clearFilters()) render();
+});
 
 const STALE = 15 * 60e3;
 const syncIfStale = () => { if (signedIn() && navigator.onLine && Date.now() - state.syncedAt > STALE) sync(); };

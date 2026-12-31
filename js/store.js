@@ -11,6 +11,14 @@ const LISTS = ['watching', 'plantowatch', 'hold', 'completed', 'dropped'];
 export const state = {
   items: new Map(), snapshot: null, syncedAt: 0, fullAt: 0, outbox: [], syncing: false, error: null, ready: false,
 };
+/** Choices for this device only. */
+export const prefs = { ignoreSpecials: true, ...JSON.parse(localStorage.getItem('prefs') || '{}') };
+export function setPref(key, value) {
+  prefs[key] = value;
+  localStorage.setItem('prefs', JSON.stringify(prefs));
+  changed();
+}
+
 const bus = new EventTarget();
 export const onChange = (fn) => bus.addEventListener('change', fn);
 const changed = () => bus.dispatchEvent(new Event('change'));
@@ -127,7 +135,7 @@ function applyLocal(op) {
 
 let timer;
 export function change(op) {
-  if (op.kind !== 'status' && !op.eps.length) return; // an empty list would delete the whole title
+  if (op.eps && !op.eps.length) return; // an empty list would delete the whole title
   op.at = new Date().toISOString();
   state.outbox.push(op);
   applyLocal(op);
@@ -140,11 +148,18 @@ export function change(op) {
 
 function toRequest(op) {
   if (op.kind === 'status') return ['/sync/add-to-list', { anime: [{ to: op.to, ids: { simkl: op.id } }] }];
+  const ids = { simkl: op.id };
+  if (op.kind === 'rate') {
+    return op.rating ? ['/sync/ratings', { shows: [{ rating: op.rating, ids }] }] : ['/sync/ratings/remove', { shows: [{ ids }] }];
+  }
+  const dated = (number) => (op.when ? { number, watched_at: op.when } : { number });
   const seasons = [];
   const normal = op.eps.filter((k) => k[0] !== 's'); const specials = op.eps.filter((k) => k[0] === 's');
-  if (normal.length) seasons.push({ number: 1, episodes: normal.map((k) => ({ number: Number(k) })) });
-  if (specials.length) seasons.push({ number: 0, episodes: specials.map((k) => ({ number: Number(k.slice(1)) })) });
-  return [op.kind === 'watch' ? '/sync/history' : '/sync/history/remove', { shows: [{ ids: { simkl: op.id }, seasons }] }];
+  if (normal.length) seasons.push({ number: 1, episodes: normal.map((k) => dated(Number(k))) });
+  if (specials.length) seasons.push({ number: 0, episodes: specials.map((k) => dated(Number(k.slice(1)))) });
+  if (op.kind === 'date') return ['/sync/history/edit-dates', { shows: [{ ids, seasons }] }];
+  if (op.kind === 'complete') return ['/sync/history', { shows: [{ ids, status: 'completed', ...(op.when && { watched_at: op.when }), seasons }] }];
+  return [op.kind === 'watch' ? '/sync/history' : '/sync/history/remove', { shows: [{ ids, seasons }] }];
 }
 
 let flushing = null;
@@ -154,14 +169,14 @@ function flush() {
       // Join neighbouring changes of the same kind to the same title.
       const op = { ...state.outbox[0] };
       let n = 1;
-      while (op.kind !== 'status' && state.outbox[n]?.kind === op.kind && state.outbox[n].id === op.id) {
+      while (['watch', 'unwatch'].includes(op.kind) && state.outbox[n]?.kind === op.kind && state.outbox[n].id === op.id) {
         op.eps = [...new Set([...op.eps, ...state.outbox[n].eps])]; n++;
       }
       let rejected = null;
       try {
         const res = await authed(...((r) => [r[0], { body: r[1] }])(toRequest(op)));
         const missing = res?.not_found || {};
-        if (Object.values(missing).some((v) => v?.length)) rejected = new ApiError('Simkl couldn’t match that episode, so it wasn’t saved.', 0, 'not_found');
+        if (res?.errors?.length || Object.values(missing).some((v) => v?.length)) rejected = new ApiError('Simkl didn’t accept that change, so it wasn’t saved.', 0, 'not_found');
         const status = res?.added?.statuses?.[0]?.response?.status;
         const item = state.items.get(op.id);
         if (typeof status === 'string' && item && state.outbox.length === n) state.items.set(op.id, { ...item, status });
